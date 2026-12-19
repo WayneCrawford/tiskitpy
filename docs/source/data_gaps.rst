@@ -4,8 +4,7 @@
 Data gaps
 **************************************************************
 
-.. py:module:: tiskitpy
-   :noindex:
+.. py:currentmodule:: tiskitpy
 
 Missing data are never used to calculate spectra, clean data or calculate
 rotation angles.  There is nothing to do beforehand: the

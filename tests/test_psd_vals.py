@@ -155,6 +155,23 @@ class TestMethods(unittest.TestCase):
         obj.resample(resamp_freqs)
         self.assertListEqual(list(obj.values), resamp_expected_values)
 
+    def test_as_trace_level(self):
+        """
+        Verify trace level and length, without using SpectralDensity
+
+        The area under a one-sided PSD is the variance of the data
+        """
+        for sr in (0.1, 1., 10., 100.):
+            # 0 dB (PSD = 1) from 0 to the Nyquist frequency
+            obj = PSDVals(([[sr * 1e-6, 0.], [sr / 2, 0.]], True), 'm')
+            start = UTCDateTime(2010, 1, 1)
+            trace, _ = obj.as_trace(dict(starttime=start,
+                                         endtime=start + 2**17 / sr,
+                                         sampling_rate=sr))
+            self.assertEqual(trace.stats.npts, 2**17 + 1)
+            self.assertAlmostEqual(np.var(trace.data) / (sr / 2), 1,
+                                   delta=0.03)
+
     def test_as_trace_spectra_no_response(self):
         """
         Verify that created time series has expected spectral shape

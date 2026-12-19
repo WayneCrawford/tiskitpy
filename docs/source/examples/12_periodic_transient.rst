@@ -138,6 +138,7 @@ The result is better, the dashed line is below the transients, but not too far.
 Accept the latest time by hitting return
 
 .. code-block:: console
+
     transient_starttime = 2009-01-23T09:03:20.000000Z
     Enter offset seconds  (RETURN uses current value) [0]: 
     transient starttime set to 2009-01-23T09:03:20.000000Z

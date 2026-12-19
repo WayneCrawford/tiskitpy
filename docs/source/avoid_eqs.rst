@@ -4,7 +4,7 @@
 Avoiding earthquakes and other noisy data
 **************************************************************
 
-.. py:module:: tiskitpy
+.. py:currentmodule:: tiskitpy
 
 All of the class constructors that use time series data can remove unwanted
 time spans, including the noisy time after large earthquakes.

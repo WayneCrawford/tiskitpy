@@ -9,7 +9,7 @@ TiSKitPy documentation
 tiskitpy is the TIme Series data processing toolKIT, 
 used for cleaning data series and calculating
 the coherencies and frequence response functions between them.
-Most of the algorithms are based on `BP2010`_.
+Most of the algorithms are based on [BP2010]_.
 
 Classes, functions and command_line programs are listed in the
 :ref:`Overview`

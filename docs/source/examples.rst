@@ -20,5 +20,5 @@ These codes and data can be found in the directory
    examples/9_fir_converter
    examples/9_decimate_SDS
    examples/10_compliance
-   examples/11_compliance_noise
+   examples/11_seafloor_synthetic
    examples/12_periodic_transient

@@ -76,12 +76,14 @@ class SeafloorSynthetic(object):
             water_depth (numeric): water depth in meters
             Z_offset_angles (list): Seismometer's Z offset [angle, azimuth]
                 from vertical, in degrees: (angle is the most important)
-            IG_m_seasurface (tuple): Infragravity wave PSD levels in format:
-                ([[freq1, value1],
-                 [freq2, value2],
-                 ...
-                 [freqN, valueN]],
-                 is_dB)
+            IG_m_seasurface (tuple): Infragravity wave PSD levels in format::
+
+                    ([[freq1, value1],
+                      [freq2, value2],
+                      ...
+                      [freqN, valueN]],
+                     is_dB)
+
                 Where is_dB is bool.  Values are wave heights in m (if is_dB
                 is False) or in dB ref 1 (m^2)/Hz.
             noise_pressure (tuple): representation of DPG noise levels.
@@ -96,11 +98,13 @@ class SeafloorSynthetic(object):
             noise_tilt_direction_limits (tuple): minimum and maximum tilt
                 directions (degrees).
             noise_tilt_variance (float): variance in dB of tilt noise levels
-            earth_model (list, None): 1D Earth model in the format:
-                [[thick1, rho1, vp1, vs1]
-                 [thick2, rho2, vp2, vs2]
-                 ...
-                 [thickN, rhoN, vpN, vsN]]
+            earth_model (list, None): 1D Earth model in the format::
+
+                    [[thick1, rho1, vp1, vs1],
+                     [thick2, rho2, vp2, vs2],
+                     ...
+                     [thickN, rhoN, vpN, vsN]]
+
                 where units are meters, kg/m^2, m/s and m/s, and the last row
                 is treated as a half-space)
             IG_freqstep (float): maximum frequency step for IG waves and
@@ -325,13 +329,14 @@ class SeafloorSynthetic(object):
         """
         Return the :class:`obspy.stream.Trace` matching the given source code
 
-        code (str): Valid source code
-        trace_base (:class:`obspy.stream.Trace`): Trace to use as reference
-            for dates, length, sampling rate, station, network and response
-        accel_to_vel (bool): source PSDVals is an acceleration and should
-            be converted to velocity.
-        phases (np.array): list of phases to force fft to have (to correlate
-            with another channel)
+        Args:
+            code (str): Valid source code
+            trace_base (:class:`obspy.stream.Trace`): Trace to use as reference
+                for dates, length, sampling rate, station, network and response
+            accel_to_vel (bool): source PSDVals is an acceleration and should
+                be converted to velocity.
+            phases (np.array): list of phases to force fft to have (to
+                correlate with another channel)
         """
         if accel_to_vel is False:
             return self.source_by_code(code).as_trace(trace_base, channel=code,

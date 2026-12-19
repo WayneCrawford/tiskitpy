@@ -7,7 +7,10 @@ Generates synthetic seismological signals based on seafloor low frequency noise
 and infragravity wave signal and noise levels.
 
 Uses :class:`PSDVals <tiskitpy.PSDVals>` class objects, which specify a
-power spectral density using dB values at different frequenceis
+power spectral density using dB values at different frequencies
+
+**Before version 2.7.0, the amplitudes of the synthetic data were too low, by a
+factor of** :math:`\sqrt{2}` **(3 dB) at 1 sample per second**
 
 Constructor
 ---------------------

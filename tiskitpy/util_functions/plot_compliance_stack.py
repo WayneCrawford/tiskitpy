@@ -40,7 +40,7 @@ def plot_compliance_stack(psd, zstr, pstr, water_depth, seawater_density=1030,
     fig, axs = plt.subplots(4, 1, sharex=True)
     fig.subplots_adjust(hspace=0)
     # Plot Z PSD
-    axs[0].semilogx(psd.freqs, 20*np.log10(np.abs(psd.autospect(zstr))))
+    axs[0].semilogx(psd.freqs, 10*np.log10(np.abs(psd.autospect(zstr))))
     axs[0].set_ylabel(r'Z (dB ref 1 $m/s^2/\sqrt{Hz}$)', fontsize='small')
     axs[0].set_title('Compliance Stack')
     # Plot Pressure PSD
@@ -74,7 +74,7 @@ def plot_compliance_stack(psd, zstr, pstr, water_depth, seawater_density=1030,
     IG_fmax = np.sqrt(9.8/(2*np.pi*water_depth))  # about one wavelength
     for ax in axs:
         ax.axvline(IG_fmax, c='k', ls='--')
-    axs[0].text(IG_fmax, np.max(20*np.log10(np.abs(psd.autospect(zstr)))),
+    axs[0].text(IG_fmax, np.max(10*np.log10(np.abs(psd.autospect(zstr)))),
                 r'$\sqrt{\frac{g}{2 \pi H}}$', rotation='vertical',
                 horizontalalignment='right', verticalalignment='top')
 

@@ -499,7 +499,8 @@ class Compliance(object):
 
         Notes:
             d, rho, vp2 and vs2 have one value for each layer (top to bottom),
-                must be same length
+            must be same length
+
             (Normalized compliance = -k*v/(omega*sigzz) )
 
         >>> P = 1/140    # Corresponds to 2000m depth, low freqs

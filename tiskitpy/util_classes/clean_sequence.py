@@ -105,8 +105,8 @@ class CleanSequence:
         - This is problematic if you want to link to the inventory (to
           correct for the instrument response, for example)
         
-        For example, if trace.stats.clean_sequence = [
-            'XX.STA.00.BHX', 'XX.STA.00.BHY', 'XX.STA.00.BDH', 'XX.STA.01.BDH']
+        For example, if trace.stats.clean_sequence =
+        ['XX.STA.00.BHX', 'XX.STA.00.BHY', 'XX.STA.00.BDH', 'XX.STA.01.BDH']
         and the input trace id is 'XX.STA.00.BHZ', the new trace id will be
         'XX.STA.00-X-Y-0_H-1_H.BHZ'
         """
@@ -160,12 +160,14 @@ class CleanSequence:
         uniquely identifying the seed id, from right to left
 
         Args:
-            inp (:class:`obspy.core.Trace or `obspy.core.Stream):
+            inp (:class:`obspy.core.Trace` or :class:`obspy.core.Stream`):
                 Trace or Stream from which to get the clean_sequence(s)
             out_format (str): how to format the output:
-                'minimal': return the shortest string possible
-                'min_code': use the shortest string containing full codes
-                'full': return the full seedid string for each cleaned channel
+
+                - 'minimal': return the shortest string possible
+                - 'min_code': use the shortest string containing full codes
+                - 'full': return the full seedid string for each cleaned channel
+
         Returns:
             (str or list): depending on whether you input Trace or Stream
         """

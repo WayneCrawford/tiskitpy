@@ -50,20 +50,24 @@ decim = Decimator([5, 5, 4])
 stream_decim = decim.decimate(stream)
 inv_decim = decim.update_inventory(inv, stream)
 
-sd_orig = SpectralDensity.from_stream(stream_decim, inv=inv_decim)
+# CALCULATE THE ORIGINAL SPECTRAL DENSITY
+# z_threshold=2 rejects noisy windows that the default (3) keeps for this data
+sd_orig = SpectralDensity.from_stream(stream_decim, inv=inv_decim,
+                                      z_threshold=2)
 
 # USE SIMPLE ROTATION TO REDUCE VERTICAL CHANNEL NOISE
 rotator = CleanRotator(stream_decim)
 rot_stream = rotator.apply(stream_decim)
-sd_rot = SpectralDensity.from_stream(rot_stream, inv=inv_decim)
+sd_rot = SpectralDensity.from_stream(rot_stream, inv=inv_decim, z_threshold=2)
 
 # USE TRANSFER FUNCTION BASED DATA CLEANER TO REDUCE VERTICAL CHANNEL NOISE
-dc = DataCleaner(rot_stream, ['*1', '*2', '*H'])
+dc = DataCleaner(rot_stream, ['*1', '*2', '*H'], z_threshold=2)
 # first clean the stream, then calculate the spectral density
 rot_stream_dc = dc.apply(rot_stream)
-sd_rot_dc = SpectralDensity.from_stream(rot_stream_dc, inv=inv_decim)
+sd_rot_dc = SpectralDensity.from_stream(rot_stream_dc, inv=inv_decim,
+                                        z_threshold=2)
 # directly calculate the spectral density, with the datacleaner as input
-sd_rot_sddc = dc.apply_to_streams_sdf(rot_stream, inv=inv_decim)
+sd_rot_sddc = dc.apply_to_streams_sdf(rot_stream, inv=inv_decim, z_threshold=2)
 
 # PLOT THE RESULTS
 SpectralDensity.plots(

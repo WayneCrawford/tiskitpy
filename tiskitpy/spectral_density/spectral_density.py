@@ -257,6 +257,9 @@ class SpectralDensity:
         is avoided on all channels.  The same is true for constant data (see
         ``avoid_constant``), which are usually filled gaps.
 
+        The spectral densities are one-sided: the area under a channel's
+        auto-spectral density is the variance of its data.
+
         Args:
             stream (:class:`obspy.core.stream.Stream`): data.  Gaps can be
                 masked samples or breaks between traces of the same channel
@@ -281,10 +284,12 @@ class SpectralDensity:
             remove_eqs (bool, str): Avoid time spans associated with
                 earthquakes, using default parameters of
                 :py:meth:`TimeSpans.from_eqs`
-                    - If str: filename of QuakeML file containing earthquakes.
-                    - If True, download earthquakes from USGS website or
-                      appropriately-named local file.
-                    - If False, do not remove earthquakes.
+
+                - If str: filename of QuakeML file containing earthquakes.
+                - If True, download earthquakes from USGS website or
+                  appropriately-named local file.
+                - If False, do not remove earthquakes.
+
             z_threshold (float or None): reject windows with z-score greater
                 than this value.  None: no rejection
             quiet (bool): only output errors and beyond to console
@@ -343,7 +348,8 @@ class SpectralDensity:
                 ws /= 2
             ws = int(ws)
             logger.warning(f'New window size={ws:d} pts')
-        multfac = 2 / (ws * sr)  # Bendata&Piersol 1986 eqs 11.100 & 11.102
+        # One-sided PSD: the 2 accounts for the negative frequencies
+        multfac = 2 / (ws * sr)  # Bendat&Piersol 1986 eqs 11.100 & 11.102
         # window_starts = WindowSelect(stream, ws, windowtype)
         # Use the same windows (in samples) for every channel
         offsets = cls._window_offsets(stream[0].stats, ws, ws, starttimes,
@@ -428,7 +434,7 @@ class SpectralDensity:
                 # (p 547, Bendat and Piersol, 2010)
                 obj.put_crossspect(
                     in_id, out_id,
-                    2 * multfac * np.mean(np.conj(ft[inp])*ft[outp], axis=0))
+                    multfac * np.mean(np.conj(ft[inp])*ft[outp], axis=0))
         return obj
 
     @staticmethod

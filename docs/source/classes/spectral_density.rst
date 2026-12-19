@@ -29,6 +29,18 @@ Properties
 - ``avoided_spans``: Time spans avoided during PSD calculation
 - ``clean_sequences``: list of clean_sequence lists, for each channel
 
+Spectral density levels
+-----------------------
+
+Spectral densities are one-sided: the area under a channel's
+auto-spectral density, from 0 to the Nyquist frequency, is the variance of its data.
+They are in units\ :sup:`2`/Hz, and plotted as 10*log10(PSD).
+
+**Before version 2.7.0, all auto- and cross-spectral densities were twice too
+high (3.01 dB)**.  To compare older values with new ones, divide them
+by 2 or subtract 3.01 dB.  Coherences, frequency response functions and compliances
+were not affected.
+
 
 Methods
 ---------------------

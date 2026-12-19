@@ -1,3 +1,29 @@
+## 2.7.0
+
+**PSD levels are 3 dB lower than in all previous versions**, which were twice too
+high. To compare with values calculated using an earlier version, divide
+those values by 2, or subtract 3.01 dB.  Remove any 3 dB correction from your own
+scripts.
+
+Coherences, frequency response functions, compliances, cleaned data and
+rotation angles do not change.
+
+- BUGFIXES that change results
+    - ``SpectralDensity.from_stream()``: auto- and cross-spectral densities were
+      twice too high (the one-sided factor of 2 was applied twice)
+    - ``PSDVals.as_trace()``, also used by ``SeafloorSynthetic.streams()``:
+        - Trace amplitudes were too low by a factor of sqrt(2) (3 dB) at 1 sample
+          per second, and wrong by much more at other sampling rates.  The
+          1 sps error was hidden because ``SpectralDensity`` had the
+          opposite one
+        - The trace had the wrong length if ``ref_trace`` was a
+          dict and the sampling rate was not 1 sps
+    - ``plot_compliance_stack()``: the Z PSD's dB values were doubled
+- Maintenance
+    - Added tests of absolute PSD levels
+    - Updated the example figures whose levels changed. Example 8 now uses
+      ``z_threshold=2``, to reject noisy windows
+
 ## 2.6.0
 
 Handles data gaps consistently: missing data are never used, whichever channel

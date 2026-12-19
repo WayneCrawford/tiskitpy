@@ -1,4 +1,4 @@
-.. _PeriodicTransients
+.. _PeriodicTransients:
 
 =============================
 Removing Periodic Transients
@@ -27,7 +27,7 @@ Properties
     - ``dp`` (float): how many seconds to change the period by when testing for better values
     - ``clips`` (tuple): clip values outside of this range (low, high).
       Should include the max range of the transient
-    - ``transient_starttime`` (`UTCDateTime``): onset time of earliest transient.
+    - ``transient_starttime`` (``UTCDateTime``): onset time of earliest transient.
     - ``freq_HP`` (float or bool): highpass corner frequency used for training
       and matching.  If True, sets to 1/period.  If False, do not cut off
       low frequencies
@@ -38,17 +38,17 @@ Properties
     - ``dirac_comb`` (): offsets of transients from the first one, in seconds
     - ``n_transients_used`` (): number of transients used to make the model
     - ``tm`` (): transient starting 1 sample earlier
-    - ``tp``(): transient starting 1 sample later
+    - ``tp`` (): transient starting 1 sample later
 
 
 Methods
 ---------------------
 
-- :meth:`calc_timing <tiskitpy.PeriodTransient.calc_timing>`: Interactively
+- :meth:`calc_timing <tiskitpy.PeriodicTransient.calc_timing>`: Interactively
   calculate transient parameters
-- :meth:`calc_transient <tiskitpy.PeriodTransient.calc_transient>`: Calculate
+- :meth:`calc_transient <tiskitpy.PeriodicTransient.calc_transient>`: Calculate
   the shape of the transient
-- :meth:`remove_transient <tiskitpy.PeriodTransient.remove_transient>`: Remove
+- :meth:`remove_transient <tiskitpy.PeriodicTransient.remove_transient>`: Remove
   the transient from a data trace
 
 Example

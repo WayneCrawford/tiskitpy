@@ -4,12 +4,15 @@
 Functions to test spectral functions
 """
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import inspect
 
 from obspy.core.stream import Stream
 import numpy as np
+from matplotlib import pyplot as plt
 
+from tiskitpy import SpectralDensity, plot_compliance_stack
 from tiskitpy.util_functions import (get_full_id, match_one_str,
                             coherence_significance_level)
 from make_test_stream import make_test_stream
@@ -58,6 +61,23 @@ class TestMethods(unittest.TestCase):
         with self.assertRaises(ValueError):
             coherence_significance_level(-1)
         
+    def test_plot_compliance_stack_level(self):
+        """Z and P PSDs are both plotted as 10*log10(PSD)"""
+        f = np.arange(1, 101) / 1000.
+        z, p = 'XX.STA.00.BHZ', 'XX.STA.00.BDH'
+        sd = SpectralDensity(f, [z, p], ['m/s^2', 'Pa'], 100, 'prol1pi',
+                             1000., [[], []])
+        for inp, outp, value in ((z, z, 1e-12), (p, p, 100.),
+                                 (z, p, 5e-6), (p, z, 5e-6)):
+            sd.put_crossspect(inp, outp, np.full(f.shape, value + 0j))
+        plt.close('all')
+        with patch.object(plt, 'show'):
+            plot_compliance_stack(sd, z, p, 2000.)
+        axs = plt.gcf().axes
+        np.testing.assert_allclose(axs[0].lines[0].get_ydata(), -120.)
+        np.testing.assert_allclose(axs[1].lines[0].get_ydata(), 20.)
+        plt.close('all')
+
 
 def suite():
     return unittest.makeSuite(TestMethods, "test")

@@ -22,15 +22,18 @@ class PSDVals():
         """
         Args:
             freqs_and_vals (tuple)): frequencies, PSD values, and is_dB (bool),
-                entered as:
-                ([[freq1, value1],
-                  [freq2, value1],
-                  ...
-                  [freqN, valueN]],
-                 is_dB)
-                frequencies must be monotonically increasing
-                is_DB: True: Input values are in dB ref 1 {value_units}^2/Hz
-                       False: Input values are in {value_units}
+                entered as::
+
+                    ([[freq1, value1],
+                      [freq2, value2],
+                      ...
+                      [freqN, valueN]],
+                     is_dB)
+
+                - frequencies must be monotonically increasing
+                - is_dB = True: Input values are in dB ref 1 {value_units}^2/Hz
+                - is_dB = False: Input values are in {value_units}
+
             value_units (str): Units of values before converting to dB
         """
         freq_val_list = freqs_and_vals[0]
@@ -204,9 +207,10 @@ class PSDVals():
             plt.show()
         fft[0] = 0.  # Make sure the zero-frequency value is zero
         # Scale for sample rate and window length
-        sampling_rate = 1 / (2 * freqs[-1])
-        # Bendata&Piersol 1986 eqs 11.100 & 11.102
-        mul_factor = np.sqrt(len(freqs) * sampling_rate / 2)
+        sampling_rate = 2 * freqs[-1]  # freqs[-1] is the Nyquist frequency
+        # Bendat&Piersol 1986 eqs 11.100 & 11.102: PSD = 2*|fft|^2 / (npts*sr)
+        npts = 2 * (len(freqs) - 1)  # length of the time series
+        mul_factor = np.sqrt(npts * sampling_rate / 2)
         fft *= mul_factor
         
         # ADD PHASES
@@ -235,9 +239,9 @@ class PSDVals():
         
         Returns:
             tuple:
-                trace (class:`obspy.stream.Trace`)
-                phases (:class:`numpy.ndarray`): FFT phases (radians)
-                    used to create this trace
+                - trace (:class:`obspy.stream.Trace`)
+                - phases (:class:`numpy.ndarray`): FFT phases (radians)
+                  used to create this trace
         """
         if isinstance(ref_trace, dict):
             trace = self._make_trace(ref_trace)
@@ -272,7 +276,7 @@ class PSDVals():
             ax.loglog(f, np.abs(fresp), 'g--', label='fresp')
             ax.loglog(f, np.abs(self._as_fft(f, **kwargs)*fresp), 'c--', label='fft*fresp')
             ax.loglog(self.freqs, np.power(10., self.values/20), 'r+', label='psd')
-            ax.loglog(f, np.abs(fft/np.sqrt(len(f) * sr / 2)), 'b:', label='fft/sqrt(nf*sr/2)')
+            ax.loglog(f, np.abs(fft/np.sqrt((npts - 1) * sr)), 'b:', label='fft/sqrt(n*sr/2)')
             if title_text is not None:
                 ax.set_title(title_text)
             ax.legend()
@@ -305,7 +309,7 @@ class PSDVals():
             assert x in ref_trace, f'key "{x}" missing from ref_trace dict'
         sr = ref_trace["sampling_rate"]
         st = ref_trace["starttime"]
-        trace_pts = 1 + int((ref_trace["endtime"] - st)/sr)
+        trace_pts = 1 + int(round((ref_trace["endtime"] - st) * sr))
         stats = {"sampling_rate": sr, "starttime": st, "network": 'XX',
                  "station": 'STA', "location": '00', "channel": 'CCC'}
         if "response" in ref_trace:

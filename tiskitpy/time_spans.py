@@ -26,13 +26,12 @@ class TimeSpans:
     
     Times are obspy UTCDateTimes
     
-    You can initialize using:
-    
-        A list of (start_time, end_time) pairs (start_time and end_time can
-        be any input to UTCDateTime, including UTCDateTime)
-    - or -
-        A list of UTCDateTime start_times and a list of UTCDateTime end_times
-        (the lists must be the same length)
+    You can initialize using either:
+
+    - A list of (start_time, end_time) pairs (start_time and end_time can
+      be any input to UTCDateTime, including UTCDateTime)
+    - A list of UTCDateTime start_times and a list of UTCDateTime end_times
+      (the lists must be the same length)
     """
     def __init__(self, spans: list=None, start_times: list=None, end_times: list=None):
         if spans is not None:
@@ -92,12 +91,14 @@ class TimeSpans:
             time_bounds (tuple, :class:`obspy.stream.Stream` or :class:`obspy.stream.Trace`):
                 time bounds to use.  Bounds are forced to be beginning (startime)
                 and end (endtime) of a day:
-                    - if tuple: (starttime, endtime) as :class:`UTCDateTime`
-                      or ISO8601-compatible string
-                    - if :class:`obspy.stream.Trace`: the trace's starttime and
-                      endtime
-                     - if :class:`obspy.stream.Stream`: earliest trace starttime
-                       and latest trace endtime
+
+                - if tuple: (starttime, endtime) as :class:`UTCDateTime`
+                  or ISO8601-compatible string
+                - if :class:`obspy.stream.Trace`: the trace's starttime and
+                  endtime
+                - if :class:`obspy.stream.Stream`: earliest trace starttime
+                  and latest trace endtime
+
             minmag (float): EQ Magnitude above which to cut out times
             days_per_magnitude (float): days to cut per magnitude above
                 min_magnitude

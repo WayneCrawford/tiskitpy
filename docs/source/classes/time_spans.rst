@@ -41,7 +41,7 @@ Modify a Trace or Stream
 Other
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-- :meth:`combine <tiskitpy.TimeSpans.combine>`: combines two :ref:`TimeSpans`` objects
+- :meth:`combine <tiskitpy.TimeSpans.combine>`: combines two :class:`TimeSpans <tiskitpy.TimeSpans>` objects
 - :meth:`invert <tiskitpy.TimeSpans.invert>`: return inverted time spans
 - :meth:`has_zeros <tiskitpy.TimeSpans.has_zeros>`: Returns a bool indicating if the given time
   range intersects any of the TimeSpans.

@@ -155,22 +155,38 @@ class TestMethods(unittest.TestCase):
         delfreq = self.sd.freqs[1] - self.sd.freqs[0]
         # self.sd.plot(overlay=True)
         ihf = 3  # half-width of frequency bins to sum
-        # First channel should have peak with amplitude 10 at 13 Hz
+        # The area under a sinusoid's peak is its variance: amplitude**2 / 2
+        # First channel's main peak is at 13 Hz
         s = self.sd.autospect("XX.STA.00.BX1")
         sp = self.sineparms["XX.STA.00.BX1"][0]
         ifreq = np.argmin(np.abs(self.sd.freqs - sp.frequency))
         self.assertAlmostEqual(
             np.sqrt(np.sum(s[ifreq - ihf: ifreq + ihf]) * delfreq),
-            sp.amplitude, delta=0.1)
-        # Second channel should have peaks with amplitudes:
-        # 2 at 13 Hz, 1 at 10 Hz and 3 at 42 Hz
+            sp.amplitude / np.sqrt(2), delta=0.01)
+        # Second channel should have peaks at 13, 10 and 42 Hz
         s = self.sd.autospect("XX.STA.00.BX2")
-        # for f, a in zip((13, 10, 42), (2, 1, 3)):
         for sp in self.sineparms["XX.STA.00.BX2"]:
             ifreq = np.argmin(np.abs(self.sd.freqs - sp.frequency))
             self.assertAlmostEqual(
                 np.sqrt(np.sum(s[ifreq - ihf: ifreq + ihf]) * delfreq),
-                sp.amplitude, delta=0.1)
+                sp.amplitude / np.sqrt(2), delta=0.01)
+
+    def test_psd_level(self):
+        """The area under a one-sided PSD is the variance of the data"""
+        npts = 100000
+        rng = np.random.default_rng(0)
+        for sr in (0.1, 1., 62.5, 100.):
+            sine = 10 * np.sin(2 * np.pi * 0.1 * np.arange(npts))
+            noise = rng.normal(0, 3, npts)
+            for data in (sine, noise):
+                for windowtype in ('prol1pi', 'prol4pi', 'hanning'):
+                    trace = Trace(data.copy(), dict(sampling_rate=sr,
+                                                    channel='BHZ'))
+                    sd = SpectralDensity.from_stream(
+                        Stream([trace]), window_s=1024/sr, z_threshold=None,
+                        windowtype=windowtype)
+                    area = np.sum(np.abs(sd.autospect('*Z'))) * sd.freqs[0]
+                    self.assertAlmostEqual(area / np.var(data), 1, delta=0.03)
 
     def test_sliding_window(self):
         """Test the _sliding_window() function"""
