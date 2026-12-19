@@ -245,15 +245,21 @@ class SpectralDensity:
     def from_stream(cls, stream, window_s=1000, windowtype="prol4pi",
                     inv=None, data_cleaner=None, starttimes=None,
                     time_spans=None, avoid_spans=None, remove_eqs=False,
-                    z_threshold=3, quiet=False, ignore_gaps=False):
+                    z_threshold=3, quiet=False, ignore_gaps=None,
+                    avoid_constant=100):
         """
         Calculate spectral density functions from the provided stream
 
         Should add a window selection algorithm, for now just steps by
         the window length
 
+        Windows never include data gaps: if any channel has a gap, that time
+        is avoided on all channels.  The same is true for constant data (see
+        ``avoid_constant``), which are usually filled gaps.
+
         Args:
-            stream (:class:`obspy.core.stream.Stream`): data
+            stream (:class:`obspy.core.stream.Stream`): data.  Gaps can be
+                masked samples or breaks between traces of the same channel
             window_s (float): desired window length in seconds
             windowtype (str): window taper type.  Must be in
                 :py:data:`WINDOW_TAPERS`
@@ -263,12 +269,13 @@ class SpectralDensity:
             data_cleaner (:class:`DataCleaner`): Data cleaner to
                 apply to channels as ffts are calculated
             starttimes (list of :class:`obspy.UTCDateTime`): Use provided
-                start window times (ignores z_threshold). Incompatible with
-                `time_spans`
+                start window times (ignores z_threshold).  Windows that
+                include a gap or constant data are dropped. Incompatible with
+                `time_spans`, `avoid_spans` and `remove_eqs`
             time_spans (:class:`TimeSpans`): only use windows in the provided
                 time spans.  Incompatible with `starttimes`
             avoid_spans (:class:`TimeSpans`): Do NOT use data from the provided
-                time spans.  Incompatible with `starttimes` and "time_spans"
+                time spans.  Incompatible with `starttimes`
             subtract_rf_suffix (str): suffix to add to channel names if rf
                 is subtracted
             remove_eqs (bool, str): Avoid time spans associated with
@@ -281,40 +288,46 @@ class SpectralDensity:
             z_threshold (float or None): reject windows with z-score greater
                 than this value.  None: no rejection
             quiet (bool): only output errors and beyond to console
-            ignore_gaps (bool): Ignore gaps in the data (otherwise, integrates
-                them into the time_spans attribute)
+            ignore_gaps (bool): DEPRECATED, has no effect: gaps are always
+                avoided
+            avoid_constant (int or None): avoid times when any channel has the
+                same value for at least this many samples in a row.  Increase
+                it, or set it to None to use constant data, if quiet or
+                low-frequency integer data have natural runs this long
         """
         if quiet is True:
             change_level(logger, 'console', 'ERROR')
         if not isinstance(stream, Stream):
             raise ValueError(f"stream is a {type(stream)}, not obspy Stream")
-        stream = stream.copy()  # avoid modifying original stream
-        
-        stream, time_spans = cls._check_for_gaps(stream, time_spans)
+        if ignore_gaps is not None:
+            logger.warning('ignore_gaps is deprecated and has no effect: '
+                           'gaps are always avoided')
+        if starttimes is not None and (time_spans is not None
+                                       or avoid_spans is not None
+                                       or remove_eqs is not False):
+            raise RuntimeError("Provided both starttimes and time spans")
 
+        # One (masked if there are gaps) trace per channel.  Makes a copy
+        stream = tfunc.stream_merge_masked(stream)
+        if avoid_constant is not None:
+            stream = cls._mask_constant(stream, avoid_constant)
         if time_spans is not None:
             stream = cleaned_stream.CleanedStream(stream).tag('SPANS')
         if avoid_spans is not None:
-            if time_spans is not None:
-                raise RuntimeError("Provided both time_spans and avoid_spans")
             stream = cleaned_stream.CleanedStream(stream).tag('AVOID')
-            time_spans = avoid_spans.invert(stream[0].stats.starttime,
-                                            stream[0].stats.endtime)
-        if remove_eqs is not False:
-            if remove_eqs is True:
-                avoid_eqs = time_spans_module.TimeSpans.from_eqs(stream)
-            else:
-                avoid_eqs = time_spans_module.TimeSpans.from_eqs(stream, eq_file=remove_eqs)
-            ts_unavoided = avoid_eqs.invert(stream[0].stats.starttime,
-                                            stream[0].stats.endtime)
-            if time_spans is None:
-                time_spans = ts_unavoided
-            else:
-                time_spans.combine(time_spans, ts_unavoided)
-        if starttimes is not None and time_spans is not None:
-            raise RuntimeError("Provided both starttimes and time spans")
+            avoid = avoid_spans
+        else:
+            avoid = time_spans_module.TimeSpans([])
+        if remove_eqs is True:
+            avoid = avoid + time_spans_module.TimeSpans.from_eqs(stream)
+        elif remove_eqs is not False:
+            avoid = avoid + time_spans_module.TimeSpans.from_eqs(
+                stream, eq_file=remove_eqs)
 
-        stream = _align_traces(stream)
+        stream, is_gap = _align_traces(stream)
+        if starttimes is None:
+            time_spans = cls._usable_spans(stream[0].stats, is_gap,
+                                           time_spans, avoid)
 
         # Select windows
         sr = stream[0].stats.sampling_rate
@@ -332,6 +345,14 @@ class SpectralDensity:
             logger.warning(f'New window size={ws:d} pts')
         multfac = 2 / (ws * sr)  # Bendata&Piersol 1986 eqs 11.100 & 11.102
         # window_starts = WindowSelect(stream, ws, windowtype)
+        # Use the same windows (in samples) for every channel
+        offsets = cls._window_offsets(stream[0].stats, ws, ws, starttimes,
+                                      time_spans)
+        offsets = cls._reject_gappy_offsets(offsets, ws, is_gap,
+                                            starttimes is not None)
+        if len(offsets) == 0:
+            raise ValueError(f'No {ws/sr:g}-s window is free of gaps, '
+                             'constant data and avoided time spans')
 
         # Calculate FFTs
         ft, evalresps, units = {}, {}, []
@@ -353,7 +374,7 @@ class SpectralDensity:
                                          tagged_stream.__str__()))
             tr = tr_st[0]
             ft[id], f, sts = SpectralDensity._windowed_rfft(
-                tr, ws, ws, windowtype, starttimes, time_spans)
+                tr, ws, ws, windowtype, offsets=offsets)
             # Transform fft to physical units
             ft[id], resp, evalresp, ft_units = _correct_instrument_response(
                 ft[id], f, id, tr.stats, inv)
@@ -389,7 +410,7 @@ class SpectralDensity:
                   units,
                   n_winds,
                   windowtype,
-                  ws,
+                  ws / sr,
                   clean_seq_list,
                   ts_starttime=min([x.stats.starttime for x in stream]),
                   ts_endtime=max([x.stats.endtime for x in stream]),
@@ -1637,7 +1658,7 @@ class SpectralDensity:
 
     @staticmethod
     def _windowed_rfft(trace, ws, ss=None, win_taper="hanning",
-                       starttimes=None, time_spans=None):
+                       starttimes=None, time_spans=None, offsets=None):
         """
         Calculates windowed Fourier transform of real data
 
@@ -1653,6 +1674,8 @@ class SpectralDensity:
                 `time_spans`
             time_spans (:class:`TimeSpans`): only use windows in the provided
                 time spans.  Incompatible with `starttimes`
+            offsets (list of int): first sample of each window. If provided,
+                `starttimes` and `time_spans` are not used
 
         Returns:
             (tuple): tuple containing:
@@ -1663,7 +1686,7 @@ class SpectralDensity:
         """
         # Extract data windows
         a, starttimes = SpectralDensity._make_windows(
-            trace, ws, ss, win_taper, starttimes, time_spans)
+            trace, ws, ss, win_taper, starttimes, time_spans, offsets)
         sr = trace.stats.sampling_rate
         # Fourier transform
         n2 = _npow2(ws)
@@ -1701,7 +1724,8 @@ class SpectralDensity:
         plt.close()
 
     @staticmethod
-    def _make_windows(trace, ws, ss, win_taper, starttimes, time_spans):
+    def _make_windows(trace, ws, ss, win_taper, starttimes, time_spans,
+                      offsets=None):
         """
         Returns:
             (tuple):
@@ -1710,30 +1734,12 @@ class SpectralDensity:
                     for each window
         """
         st = trace.stats.starttime
-        et = trace.stats.endtime
         sr = trace.stats.sampling_rate
-        npts = trace.stats.npts
-
-        # Calculate offsets
-        if starttimes is not None:
-            if time_spans is not None:
-                raise RuntimeError("cannot provide time_spans AND starttimes")
-            # Verify that times don't overrun data
-            if np.any(starttimes < st):
-                raise ValueError('provided starttimes before data start time')
-            if np.any([x + ws/sr for x in starttimes] > et):
-                raise ValueError('provided starttimes+ws after data end time')
-            offsets = [int((x-st)*sr) for x in starttimes]
-        elif time_spans is not None:
-            offsets = []
-            for s, e in zip(time_spans.start_times, time_spans.end_times):
-                spanoffsets = SpectralDensity._sliding_window(int((e-s)*sr),
-                                                              ws, ss)
-                reloffs = [int(x + (s-st)*sr) for x in spanoffsets]
-                offsets.extend([x for x in reloffs
-                                if x >= 0 and x + ws <= npts])
+        if offsets is None:
+            offsets = SpectralDensity._window_offsets(
+                trace.stats, ws, ss, starttimes, time_spans)
         else:
-            offsets = SpectralDensity._sliding_window(trace.stats.npts, ws, ss)
+            starttimes = None
 
         taper = SpectralDensity._make_taper(ws, win_taper)
 
@@ -1741,7 +1747,8 @@ class SpectralDensity:
             logger.warning('No offsets returned')
             return None, None
         # Make tapered windows
-        a = np.ndarray((len(offsets), ws), dtype=trace.data.dtype)
+        # (float, because tapered integer data are not integers)
+        a = np.empty((len(offsets), ws), dtype=np.float64)
         for offset, i in zip(offsets, range(len(offsets))):
             if offset < 0:
                 raise ValueError(f'{(offset+ws)=} > {trace.stats.npts=}')
@@ -1752,6 +1759,122 @@ class SpectralDensity:
             starttimes = [st + x/sr for x in offsets]
 
         return a, starttimes
+
+    @staticmethod
+    def _mask_constant(stream, min_samples):
+        """
+        Return a stream whose constant data are masked
+
+        Args:
+            stream (:class:`obspy.core.stream.Stream`): one trace per channel
+            min_samples (int): shortest run of identical values to mask
+        Raises:
+            ValueError: if a channel only has constant data
+        """
+        out = cleaned_stream.CleanedStream(stream).mask_constant(min_samples)
+        for tr, orig in zip(out, stream):
+            n_before, n_after = np.ma.count(orig.data), np.ma.count(tr.data)
+            if n_after == 0 and n_before > 0:
+                raise ValueError(f'{tr.id} has only constant data. Remove it, '
+                                 'or set avoid_constant=None to use it anyway')
+            elif n_after < n_before:
+                logger.info(f'{tr.id}: avoiding {n_before-n_after:d} samples '
+                            f'of constant data (>= {min_samples} in a row)')
+        return out
+
+    @staticmethod
+    def _window_offsets(stats, ws, ss, starttimes, time_spans):
+        """
+        Return the first sample of each window
+
+        Args:
+            stats (:class:`obspy.core.trace.Stats`): trace statistics
+            ws (int): Window size, in number of samples
+            ss (int): Step size, or number of samples until next window
+            starttimes (list of :class:`obspy.UTCDateTime`): window start times
+            time_spans (:class:`TimeSpans`): only use windows in these spans.
+                Incompatible with `starttimes`
+        Returns:
+            (list of int):
+        """
+        st, sr, npts = stats.starttime, stats.sampling_rate, stats.npts
+
+        def to_samples(seconds):
+            # The tolerance stops rounding errors from losing a sample
+            return int(seconds*sr + 1e-3)
+
+        if starttimes is not None:
+            if time_spans is not None:
+                raise RuntimeError("cannot provide time_spans AND starttimes")
+            # Verify that times don't overrun data
+            if any((x-st)*sr < -1e-3 for x in starttimes):
+                raise ValueError('provided starttimes before data start time')
+            offsets = [to_samples(x-st) for x in starttimes]
+            if any(x+ws > npts for x in offsets):
+                raise ValueError('provided starttimes+ws after data end time')
+            return offsets
+        if time_spans is not None:
+            offsets = []
+            for s, e in zip(time_spans.start_times, time_spans.end_times):
+                spanoffsets = SpectralDensity._sliding_window(
+                    to_samples(e-s), ws, ss)
+                reloffs = [x + to_samples(s-st) for x in spanoffsets]
+                offsets.extend([x for x in reloffs
+                                if x >= 0 and x + ws <= npts])
+            return offsets
+        return SpectralDensity._sliding_window(npts, ws, ss)
+
+    @staticmethod
+    def _usable_spans(stats, is_gap, time_spans, avoid):
+        """
+        Return the time spans outside of gaps and avoided spans
+
+        Args:
+            stats (:class:`obspy.core.trace.Stats`): trace statistics
+            is_gap (:class:`numpy.ndarray`): True for each sample that is in a
+                gap on any channel
+            time_spans (:class:`TimeSpans` or None): only use these spans
+            avoid (:class:`TimeSpans`): do not use these spans
+        Returns:
+            (:class:`TimeSpans`): usable spans (last sample + 1 as end time),
+                or None if all of the data are usable
+        """
+        if not np.any(is_gap) and time_spans is None and len(avoid) == 0:
+            return None
+        st, dt = stats.starttime, stats.delta
+        usable = time_spans_module.TimeSpans(
+            [[st + i*dt, st + j*dt]
+             for i, j in time_spans_module._true_runs(~is_gap)])
+        if np.any(is_gap):
+            logger.info('data have gaps or constant values: avoiding {:.2g}% '
+                        'of the time range'
+                        .format(100 * np.mean(is_gap)))
+        if len(avoid) > 0:
+            usable = usable & avoid.invert(st, st + stats.npts*dt)
+        if time_spans is not None:
+            usable = usable & time_spans
+        return usable
+
+    @staticmethod
+    def _reject_gappy_offsets(offsets, ws, is_gap, warn):
+        """
+        Remove windows that contain gaps
+
+        Args:
+            offsets (list of int): first sample of each window
+            ws (int): Window size, in number of samples
+            is_gap (:class:`numpy.ndarray`): True for each sample that is in a
+                gap on any channel
+            warn (bool): log a warning if windows are removed
+        Returns:
+            (list of int): offsets of the windows without gaps
+        """
+        good = [x for x in offsets if not np.any(is_gap[x: x+ws])]
+        if warn and len(good) < len(offsets):
+            logger.warning('dropped {:d} of {:d} windows because they contain '
+                           'data gaps or constant values'.format(len(offsets) - len(good),
+                                              len(offsets)))
+        return good
 
     @staticmethod
     def _make_taper(ws, win_taper):
@@ -1818,37 +1941,6 @@ class SpectralDensity:
             offsets.append(i*ss)
         return offsets
 
-    @staticmethod
-    def _check_for_gaps(stream, time_spans):
-        """
-        Check if the stream has data gaps.  If so, set time_spans that avoid gaps
-        """
-        has_data_gaps = False
-        tagged_stream = cleaned_stream.CleanedStream(stream).seedid_tag() # Differently tagged CleanStreams are not the same trace!
-        tiskitpy_ids = []
-        # First check if there are any masked arrays
-        for tr in tagged_stream:
-            if isinstance(tr.data, np.ma.masked_array):
-                has_data_gaps = True
-                break
-            if tr.id in tiskitpy_ids:
-                has_data_gaps = True
-                break
-            else:
-                tiskitpy_ids.append(tr.id)
-            
-        if has_data_gaps == False:
-            return stream, time_spans
-    
-        logger.info('data has time gaps: setting TimeSpans to avoid them')
-        spans = [[x.stats.starttime, x.stats.endtime] for x in stream.split()]
-        new_time_spans = time_spans_module.TimeSpans(spans)
-        if time_spans is not None:
-            logger.warning('Data has gaps AND you provided time_spans. '
-                           'returning spans that are in BOTH')
-            new_time_spans = time_spans & new_time_spans
-        return stream, new_time_spans
-
 
 def _validate_dimensions(freqs, seed_ids, chan_units, starttimes,
                          chans_cleaned, data, instrument_responses):
@@ -1880,7 +1972,19 @@ def _validate_dimensions(freqs, seed_ids, chan_units, starttimes,
 
 
 def _align_traces(stream):
-    """Trim stream so that all traces are aligned and same length"""
+    """
+    Trim stream so that all traces are aligned and same length, and unmask them
+
+    Args:
+        stream (:class:`obspy.core.stream.Stream`): one trace per channel,
+            masked where there are gaps
+    Returns:
+        (tuple):
+            stream (:class:`obspy.core.stream.Stream`): aligned stream.
+                Masked samples are set to zero and MUST NOT be used
+            is_gap (:class:`numpy.ndarray`): True for each sample that is
+                masked on any channel
+    """
     # Determine last starttime and first endtime, and verify that
     # all traces have the same sample rate
     first_start = last_start = stream[0].stats.starttime
@@ -1898,11 +2002,6 @@ def _align_traces(stream):
         if not tr.stats.sampling_rate == sampling_rate:
             raise ValueError("not all traces have same sample rate")
 
-    # Make sure that the array is not masked
-    if np.any([np.ma.count_masked(x.data) for x in stream]):
-        logger.warning('Unmasking masked data (usually a gap or overlap)')
-        stream = stream.split().merge(fill_value='interpolate')
-
     if last_start >= first_end:
         raise ValueError("There are non-overlapping traces")
     if last_start - first_start > 1 / sampling_rate:
@@ -1917,7 +2016,12 @@ def _align_traces(stream):
     if not max_len == min_len:
         for tr in stream:
             tr.data = tr.data[:min_len]
-    return stream
+    is_gap = np.zeros(min_len, dtype=bool)
+    for tr in stream:
+        if isinstance(tr.data, np.ma.MaskedArray):
+            is_gap |= np.ma.getmaskarray(tr.data)
+            tr.data = tr.data.filled(0)
+    return stream, is_gap
 
 
 def _npow2(x):

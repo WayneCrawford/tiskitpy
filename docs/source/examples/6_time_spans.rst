@@ -45,3 +45,16 @@ TimeSpans example code
 .. image:: images/6_TimeSpans_spect_both.png
    :width: 564
 
+You can also cut the time span out of the data, which leaves a
+:ref:`data gap <data_gaps>`.  The spectra are the same as those
+calculated using ``avoid_spans``
+
+.. code-block:: python
+
+    # Cut the data out of the stream, leaving a gap
+    Zc = ts.cutout(Z)  # Returns a CleanedStream object
+    print(Zc)
+    Zc.write('Z_cut.mseed', format='MSEED')
+
+    # The spectra avoid the gap
+    sd_c = SpectralDensity.from_stream(Zc, **kwargs)

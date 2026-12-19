@@ -27,7 +27,8 @@ Properties
 Methods
 ---------------------
 
-- :meth:`apply <tiskitpy.CleanRotator.apply>`: Apply the rotation to the given stream
+- :meth:`apply <tiskitpy.CleanRotator.apply>`: Apply the rotation to the given stream.
+  :ref:`Data gaps <data_gaps>` are kept
 - :meth:`tfs <tiskitpy.CleanRotator.tfs>`: Return the transfer functions equivalent to the rotation. *NOT
   VALIDATED*
 

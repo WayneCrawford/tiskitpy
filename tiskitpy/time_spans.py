@@ -13,6 +13,8 @@ from matplotlib.dates import date2num
 
 from .util_classes import CleanSequence
 from .cleaned_stream import CleanedStream
+from .util_functions.constant_runs import constant_runs
+from .util_functions.stream_merge_masked import stream_merge_masked
 from .logger import init_logger
 
 logger = init_logger()
@@ -163,6 +165,70 @@ class TimeSpans:
                                    > 0]
         return cls(spans)
 
+    @classmethod
+    def from_gaps(cls, stream):
+        """
+        Generate time spans covering the data gaps in a stream
+
+        A time is in a gap if ANY channel has no data there, including before
+        a channel's first sample or after its last sample, if other channels
+        have data at that time.
+
+        Args:
+            stream (:class:`obspy.core.stream.Stream`): the data.  Gaps can be
+                masked samples or breaks between traces of the same channel
+        Returns:
+            (:class:`TimeSpans`): spans from the first to the last missing
+                sample of each gap (the same time if only one is missing)
+        """
+        stream = stream_merge_masked(stream)
+        if len(stream) == 0:
+            return cls([])
+        first, last = _get_time_bounds(stream)
+        spans = []
+        for tr in stream:
+            st, dt, npts = tr.stats.starttime, tr.stats.delta, tr.stats.npts
+            spans.extend([st + i*dt, st + (j-1)*dt]
+                         for i, j in _true_runs(np.ma.getmaskarray(tr.data)))
+            # Missing samples at the edges, ignoring sub-sample misalignments
+            if (n := round((st - first) / dt)) > 0:
+                spans.append([st - n*dt, st - dt])
+            if (n := round((last - tr.stats.endtime) / dt)) > 0:
+                spans.append([st + npts*dt, st + (npts-1+n)*dt])
+        return cls(spans)
+
+    @classmethod
+    def from_constant(cls, stream, min_samples=100):
+        """
+        Generate time spans covering constant data, such as zero-filled gaps
+
+        A time is in a span if ANY channel has the same value for at least
+        ``min_samples`` samples in a row.  Only finds exactly equal values:
+        constant data that were subsequently filtered or cleaned are missed.
+
+        ``TimeSpans.from_constant(stream).cutout(stream)`` makes these times
+        data gaps on every channel.  To do so only on the channels
+        that are constant, use :meth:`CleanedStream.mask_constant`
+
+        Args:
+            stream (:class:`obspy.core.stream.Stream`): the data
+            min_samples (int): shortest run of identical values to include.
+                Quiet or low-frequency integer data can have natural runs.
+        Returns:
+            (:class:`TimeSpans`): spans from the first to the last sample of
+                each constant run
+        Raises:
+            ValueError: if a channel is constant over its whole length
+        """
+        spans = []
+        for tr in stream_merge_masked(stream):
+            runs = constant_runs(tr.data, min_samples)
+            if sum(j-i for i, j in runs) == np.ma.count(tr.data) > 0:
+                raise ValueError(f'{tr.id} has only constant data')
+            st, dt = tr.stats.starttime, tr.stats.delta
+            spans.extend([st + i*dt, st + (j-1)*dt] for i, j in runs)
+        return cls(spans)
+
     # INFORMATION METHODS
     def __len__(self):
         return len(self.start_times)
@@ -220,12 +286,9 @@ class TimeSpans:
         self._organize()
         other._organize()
         
-        out_time_spans = TimeSpans([])
-        for span in self.spans:
-            for and_span in other.spans:
-                if (overlap := _span_overlap(span, and_span)) is not None:
-                    out_time_spans += TimeSpans([overlap])      
-        return out_time_spans
+        overlaps = [_span_overlap(x, y) for x in self.spans for y in other.spans]
+        # Ignore spans that only touch
+        return TimeSpans([x for x in overlaps if x is not None and x[0] < x[1]])
 
     def __or__(self, other):
         """
@@ -263,11 +326,15 @@ class TimeSpans:
             raise TypeError(f"endtime is {type(endtime)}, not UTCDateTime")
         if endtime < trace_stats.starttime or starttime > trace_stats.endtime:
             return None, None
+        # Keeps rounding errors from adding a sample to either end
+        tolerance = 1e-3
         start_addr = max(
-            np.floor((starttime - trace_stats.starttime) * trace_stats.sampling_rate), 0
+            np.floor((starttime - trace_stats.starttime)
+                     * trace_stats.sampling_rate + tolerance), 0
         )
         end_addr = min(
-            np.ceil((endtime - trace_stats.starttime) * trace_stats.sampling_rate),
+            np.ceil((endtime - trace_stats.starttime)
+                    * trace_stats.sampling_rate - tolerance),
             trace_stats.npts,
         )
         return int(start_addr), int(end_addr)
@@ -280,7 +347,7 @@ class TimeSpans:
             (ValueError): if
                 - len(start_times) ~= len(end_times)
                 - not every object in start_times and end_times is a UTCDateTime
-                - start_times[i] >= end_times[i]
+                - start_times[i] > end_times[i]
         Returns:
             (bool): False if start times are not ordered, or there are overlaps
                  between time spans.  True otherwise
@@ -296,8 +363,8 @@ class TimeSpans:
             if not isinstance(x, UTCDateTime):
                 raise ValueError("There is a non-UTCDateTime endtime value")
         for (s, e) in self.spans:
-            if s >= e:
-                raise ValueError(f"start_time >= end_time ({s}, {e})")
+            if s > e:
+                raise ValueError(f"start_time > end_time ({s}, {e})")
         
         # Look for unorganized data
         # start_times not sorted
@@ -305,7 +372,7 @@ class TimeSpans:
             return False
         # overlapping windows
         for startafter, endbefore in zip(self.start_times[1:],
-                                         self.end_times[:-2]):
+                                         self.end_times[:-1]):
             if startafter <= endbefore:
                 return False
         return True
@@ -347,6 +414,9 @@ class TimeSpans:
         if not isinstance(ts_endtime, (UTCDateTime, type(None))):
             raise TypeError('ts_endtime is not a UTCDateTime, str or None')
         
+        if len(self) == 0 and (ts_starttime is None or ts_endtime is None):
+            raise ValueError('cannot invert an empty TimeSpans without '
+                             'ts_starttime and ts_endtime')
         if ts_starttime is None:
             ts_starttime = self.end_times[0]
         if ts_endtime is None:
@@ -355,7 +425,9 @@ class TimeSpans:
             raise ValueError('ts_starttime > ts_endtime')
         new_spans = [x for x in self.spans if x[1] > ts_starttime and x[0] < ts_endtime]
         if len(new_spans) == 0:
-            if ts_starttime > self.end_times[-1]:
+            if len(self) == 0:
+                pass
+            elif ts_starttime > self.end_times[-1]:
                 logger.info(f'{ts_starttime=} after end of TimeSpans')
             elif ts_endtime < self.start_times[0]:
                 logger.info(f'{ts_endtime=} before start of TimeSpans')
@@ -459,7 +531,7 @@ class TimeSpans:
                 end_times.append(et)
             # otherwise extend the previous entry
             else:
-                end_times[-1] = et
+                end_times[-1] = max(end_times[-1], et)
         self._start_times = start_times
         self._end_times = end_times
 
@@ -483,7 +555,7 @@ class TimeSpans:
                     tr.data[start_addr: end_addr + 1] = 0.0
                     tr = CleanSequence.tag(tr, ZERO_TAG)
             if plot:
-                Stream([trace,inp]).plot(color="blue", equal_scale=False)
+                Stream([tr, inp]).plot(color="blue", equal_scale=False)
             return tr
         elif isinstance(inp, Stream):
             stream = CleanedStream(inp)
@@ -495,7 +567,7 @@ class TimeSpans:
                 (stream + inp).plot(color="blue", equal_scale=False)
             return stream
         else:
-            raise (ValueError, "inp is not an obspy Trace or Stream")
+            raise TypeError("inp is not an obspy Trace or Stream")
 
     def split(self, in_stream, merge=True, plot=False):
         """
@@ -510,8 +582,8 @@ class TimeSpans:
             :class:`obspy.core.Stream`
         """
         if isinstance(in_stream, Trace):
-            return _split_trace(in_stream)
-        elif isinstance(in_stream, Stream):
+            in_stream = Stream([in_stream])
+        if isinstance(in_stream, Stream):
             new_stream = Stream()
             for tr in in_stream:
                 new_stream += self._split_trace(tr)
@@ -521,7 +593,7 @@ class TimeSpans:
                new_stream.plot(color="blue", equal_scale=False)
             return new_stream
         else:
-            raise (ValueError, "inp is not an obspy Trace or Stream")
+            raise TypeError("inp is not an obspy Trace or Stream")
 
     def _split_trace(self, in_trace):
         stream = Stream()
@@ -562,11 +634,11 @@ class TimeSpans:
             trace with interpolated data in each time span
         """
         if isinstance(inp, Trace):
-            stream = Stream([inp])
+            stream = Stream([inp.copy()])  # Do not modify original
         elif isinstance(inp, Stream):
             stream = inp.copy()
         else:
-            raise (ValueError, "inp is not an obspy Trace or Stream")
+            raise TypeError("inp is not an obspy Trace or Stream")
         for tr in stream:
             tr.stats.channel = "XX" + tr.stats.channel[2]
 
@@ -574,6 +646,7 @@ class TimeSpans:
                 start_addr, end_addr = self._get_addrs(st, et, tr.stats)
                 if start_addr is None:
                     continue
+                end_addr = min(end_addr, tr.stats.npts - 1)
                 tr.data[start_addr: end_addr + 1] = np.linspace(
                     tr.data[start_addr],
                     tr.data[end_addr],
@@ -587,31 +660,40 @@ class TimeSpans:
 
     def cutout(self, inp, plot=False):
         """
-        Cut out data in the indicated time spans.
-        Actually, it seems just to set the values to zero
+        Cut out data in the indicated time spans
+
+        The cut-out samples are masked: traces keep their start times and
+        lengths, and the samples are treated as data gaps.  Use
+        :meth:`zero` or :meth:`interp` to replace the samples instead, and
+        :meth:`CleanedStream.write` to write the result to a file.
 
         Arguments:
-            inp (:class:`obspy.core.Stream`): seismological data
+            inp (:class:`obspy.core.Trace` or :class:`obspy.core.Stream`): seismological data
+            plot: plot data with spans cut out
 
         Returns:
-            :class:`obspy.core.Stream`
+            :class:`obspy.core.Trace` or :class:`CleanedStream`
         """
-        if not isinstance(inp, Stream):
-            raise (ValueError, "inp is not an obspy Stream")
-        outp = inp.copy()
-        for tr in outp:
-            for st, et in zip(self.start_times, self.end_times):
-                # Skip events that don't cover the trace time range
-                if et < tr.stats.starttime:
-                    continue
-                if st > tr.stats.endtime:
-                    continue
-                start_sample = int(max(st - tr.stats.starttime, 0))
-                end_sample = int(min(et - tr.stats.starttime, tr.stats.npts))
-                tr.data[start_sample:end_sample] = 0.0
+        if isinstance(inp, Trace):
+            outp = self._cutout_trace(inp)
+        elif isinstance(inp, Stream):
+            outp = CleanedStream([self._cutout_trace(tr) for tr in inp])
+        else:
+            raise TypeError("inp is not an obspy Trace or Stream")
         if plot:
-            (outp + inp).plot(color="blue", equal_scale=False)
+            (Stream() + outp + inp).plot(color="blue", equal_scale=False)
         return outp
+
+    def _cutout_trace(self, trace):
+        trace = trace.copy()
+        mask = np.ma.getmaskarray(trace.data).copy()
+        for st, et in zip(self.start_times, self.end_times):
+            start_addr, end_addr = self._get_addrs(st, et, trace.stats)
+            if start_addr is not None:
+                mask[start_addr: end_addr + 1] = True
+        if np.any(mask):
+            trace.data = np.ma.masked_array(np.ma.getdata(trace.data), mask)
+        return trace
 
     def plot(self, stream=None, color="red", alpha=0.25, title=None, **kwargs):
         """
@@ -666,6 +748,20 @@ class TimeSpans:
             except Exception:
                 plt.show()
         return fig, fig.get_axes()
+
+
+def _true_runs(values):
+    """
+    Return the runs of True in a boolean array
+
+    Args:
+        values (:class:`numpy.ndarray`): 1-D boolean array
+    Returns:
+        (list of tuple): (first index, last index + 1) of each run
+    """
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], values, [0]))))
+    return [(int(i), int(j)) for i, j in zip(edges[::2], edges[1::2])]
+
 
 def _calc_eq_cut(mag, minmag, days_per_magnitude):
     if mag < minmag:

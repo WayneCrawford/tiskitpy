@@ -1,3 +1,66 @@
+## 2.6.0
+
+Handles data gaps consistently: missing data are never used, whichever channel
+they are on.  See the new "Data gaps" documentation page.
+
+- **Changes that could affect existing scripts**
+    - ``TimeSpans.cutout()`` returns masked data (= data gaps). It used to
+      set the data to zero, and spectra calculated from these
+      data used the zeros. obspy refuses to filter masked
+      data: use ``TimeSpans.zero()`` if you need zeros
+    - ``DataCleaner.apply()`` and ``CleanRotator.apply()`` return masked data if
+      there are gaps in the input (``DataCleaner.apply()`` used to
+      interpolate them). Use ``CleanedStream.write()`` to write them to a file
+    - ``SpectralDensity.from_stream()``:
+        - Avoids constant data (at least 100 identical samples in a row). Set
+          ``avoid_constant=None`` for the previous behavior
+        - No longer adds ``-SPANS`` to the channel ids, or changes the channel
+          order, because the data have gaps
+        - Does not truncate tapered integer data to integers.  Levels change
+          significantly only for data of a few counts, but
+          ``z_threshold`` may reject different windows
+        - Raises a ``ValueError`` if there are no usable windows
+- BUGFIXES that could change results
+    - ``SpectralDensity.from_stream()``: if gaps were not the same on all
+      channels, interpolated data were used in the spectra
+    - ``TimeSpans``: a span that contained or overlapped another could be
+      shortened.  This could make ``remove_eqs`` stop avoiding a large earthquake
+      too early, if a smaller one came after it
+    - ``DataCleaner.apply()``:
+        - Only cleaned the first segment of each channel if the stream was split
+          into segments
+        - Could clean the wrong channel, or crash, if the channels did
+          not start at the same time
+    - ``SpectralDensity.window_seconds`` was in samples, so ``used_spans`` and
+      ``avoided_spans`` were wrong if the sampling rate was not 1 Hz
+    - ``TimeSpans.cutout()`` cut out the wrong samples if the sampling rate was not
+      1 Hz
+    - Some windows and spans started one sample early or ended one sample late,
+      because of rounding errors
+- Other BUGFIXES
+    - ``SpectralDensity.from_stream()`` accepts streams with several traces per
+      channel, and any combination of gaps, ``avoid_spans``, ``time_spans`` and
+      ``remove_eqs``. It accepts gaps with ``starttimes``, dropping windows
+      that include a gap
+    - ``CleanRotator`` accepts data with gaps, and ``avoid_spans`` with
+      ``remove_eqs=False``
+    - ``TimeSpans``:
+        - ``split()`` and ``cutout()`` accept a Trace
+        - ``interp()`` does not modify an input Trace, and accepts spans that go
+          past the end of the data
+        - Empty objects can be inverted and used for ``avoid_spans``
+    - ``rotate_clean()`` works (it always crashed) and uses its ``horiz_too``
+      argument
+    - ``stream_synchronize()`` does not change the order of the traces
+- Minor
+    - New ``TimeSpans.from_gaps()`` and ``TimeSpans.from_constant()``
+    - New ``CleanedStream.mask_constant()``: turns constant data, such as
+      zero-filled gaps, into real gaps
+    - New ``CleanedStream.write()``: writes masked data as gaps
+- Maintenance
+    - The ``ignore_gaps`` argument of ``SpectralDensity.from_stream()`` is
+      deprecated (it never had any effect)
+
 ## 2.5.0
 - BUGFIXES
     - ``SpectralDensity.plots()`` handles ``dpi`` argument correctly

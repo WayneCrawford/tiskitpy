@@ -10,7 +10,8 @@ def stream_synchronize(in_stream, max_reject=0.5):
     """
     Ensures that all traces in a stream are same sample rate, starttime
     and number of samples.  If stream is already synchronized, returns the
-    original stream object
+    original stream object.  Traces stay in their original order, unless some
+    have the same id: these are merged and the stream is sorted.
 
     Args:
         in_stream (:class:`obspy.core.Stream`): stream
@@ -24,9 +25,10 @@ def stream_synchronize(in_stream, max_reject=0.5):
     if max_reject < 0 or max_reject > 1.:
         raise ValueError('max_reject must be between 0 and 1')
 
-    # Try merging the input stream
+    # Merge any split channels (merge() also sorts: avoid unless necessary)
     out_stream = in_stream.copy()
-    out_stream.merge(0, fill_value='interpolate')
+    if len(set([x.id for x in out_stream])) < len(out_stream):
+        out_stream.merge(0, fill_value='interpolate')
 
     if _is_synced(out_stream) is True:
         return out_stream

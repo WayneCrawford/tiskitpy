@@ -17,8 +17,9 @@ from ..spectral_density import SpectralDensity
 from .rf_list import RFList
 from ..cleaned_stream import CleanedStream
 from ..util_classes import CleanSequence as CS
-from ..util_functions import (stream_synchronize, stream_unmask,
+from ..util_functions import (stream_synchronize, stream_merge_masked,
                               get_stream_dtype, set_stream_dtype)
+from ..util_functions.masked_data import GapMask, interpolate_masked
 from tiskitpy.logger import init_logger
 
 logger = init_logger()
@@ -162,8 +163,15 @@ class DataCleaner:
         """
         Apply DataCleaner to a data stream
 
+        Gaps (masked samples, or breaks between traces of the same channel)
+        are masked in the output: a channel is masked wherever it, or any
+        channel used to clean it, has a gap.  They are interpolated during
+        the calculation, so cleaned data are also less accurate near the edges
+        of a gap, over about the duration of the response functions' impulse
+        responses (at most the window length used to calculate them).
+
         Args:
-            stream (Stream): list of channels to remove, in order
+            stream (Stream): data to clean
             in_time_domain(bool): do work in time domain (default is freq
                 domain, time_domain is much slower)
            set_dtype (bool or :class:`numpy.dtype`): Set the output dtype to be
@@ -171,13 +179,15 @@ class DataCleaner:
               :class:`numpy.dtype`: the given dtype
               False: Don't change the dtype
         Returns:
-            stream (:class:`obspy.core.stream.Stream`): corrected data
+            stream (:class:`CleanedStream`): corrected data, one trace per
+                channel.  Use its ``write()`` method if there are gaps
 
         Assumes frequency response function is for counts, not resp_corrected data.
         """
         assert isinstance(stream, Stream)
         
-        stream = stream.copy()  # Protect the input stream
+        # One trace per channel. Also protects the input stream
+        stream = stream_merge_masked(stream)
 
         if set_dtype is True:
             dtype = get_stream_dtype (stream)
@@ -186,11 +196,12 @@ class DataCleaner:
         elif set_dtype is not False:
             raise TypeError(f'{type(set_dtype)=} is neither bool nor numpy.dtype')
 
-        stream = stream_unmask(stream)
-        # Make sure that the array is not masked
-        # if np.any([np.ma.count_masked(tr.data) for tr in stream]):
-        #     logger.warning('Unmasking masked data (usually a gap or overlap)')
-        #     stream = stream.split().merge(fill_value='interpolate')
+        # Interpolate the gaps, to be masked again at the end
+        def key(tr):
+            return tr.id, tuple(tr.stats.get('clean_sequence', []))
+        gaps = {key(tr): GapMask(tr) for tr in stream}
+        for tr in stream:
+            tr.data = interpolate_masked(tr.data)
 
         out_stream = CleanedStream(stream)
 
@@ -206,16 +217,21 @@ class DataCleaner:
                 in_trace = out_stream.select(id=in_id)[0]
                 out_trace = out_stream.select(id=out_id)[0]
                 out_stream.remove(out_trace)
+                gap = gaps.pop(key(out_trace))
+                gap.add(gaps[key(in_trace)])
                 out_trace = self._correct_trace(
                     in_trace, out_trace,
                     rfs.freqs, rfs.corrector_wrt_counts(out_id),
                     in_time_domain
                 )
                 out_trace = CS.tag(out_trace, in_trace.id)
+                gaps[key(out_trace)] = gap
                 out_stream += out_trace
 
         if set_dtype is not False:
             out_stream = set_stream_dtype(out_stream, dtype)
+        for tr in out_stream:
+            gaps[key(tr)].apply(tr)
 
         return out_stream
 

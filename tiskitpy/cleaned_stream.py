@@ -1,14 +1,17 @@
+import numpy as np
 from obspy.core import Stream
 
 from .logger import init_logger
 import tiskitpy.util_classes as baseutils
+from .util_functions.constant_runs import constant_runs
 
 logger = init_logger()
 
 
 class CleanedStream(Stream):
     """
-    Stream subclass with added tag() & modified __str__() and plot() methods
+    Stream subclass with added tag() & modified __str__(), plot() and write()
+    methods
 
     Simply injects Trace.stats.clean_sequence info into seed_id location codes
     before handing off to Stream's __str__() and plot() methods
@@ -20,6 +23,67 @@ class CleanedStream(Stream):
     def plot(self, **kwargs):
         inp = Stream(baseutils.CleanSequence.seedid_tag(self))
         return inp.plot(**kwargs)
+
+    def mask_constant(self, min_samples=100):
+        """
+        Return a copy in which constant data are masked (= data gaps)
+
+        Use this on data whose gaps were filled with zeros or any other
+        constant, BEFORE cleaning or filtering them.  Each channel is only
+        masked where that channel is constant.  To mask every channel wherever
+        any one is constant, use
+        ``TimeSpans.from_constant(stream).cutout(stream)``
+
+        For an obspy Stream, use ``CleanedStream(stream).mask_constant()``
+
+        Args:
+            min_samples (int): mask runs of at least this many identical
+                values.  Quiet or low-frequency integer data can have natural
+                runs.
+        Returns:
+            (:class:`CleanedStream`):
+        """
+        out = self.copy()
+        for tr in out:
+            runs = constant_runs(tr.data, min_samples)
+            if len(runs) == 0:
+                continue
+            mask = np.ma.getmaskarray(tr.data).copy()
+            for i, j in runs:
+                mask[i:j] = True
+            tr.data = np.ma.masked_array(np.ma.getdata(tr.data), mask)
+            if np.all(mask):
+                logger.warning(f'{tr.id}: masked every sample, has only '
+                               'constant data')
+        return out
+
+    def write(self, filename, format=None, **kwargs):
+        """
+        Write to a file, with masked data written as gaps
+
+        Same as :meth:`obspy.core.stream.Stream.write`, except that masked
+        traces are first split into their unmasked segments, because obspy
+        does not write masked data.  Use :func:`obspy.read` and then
+        :meth:`obspy.core.stream.Stream.merge` to get masked traces back.
+        Gaps at the start or end of a trace are not in the file: the trace
+        read back starts (ends) at its first (last) unmasked sample.
+
+        Args:
+            filename (str): name of the file to write
+            format (str): file format (e.g. "MSEED")
+            kwargs: arguments to pass on to obspy
+        """
+        out = Stream()
+        for tr in self:
+            if isinstance(tr.data, np.ma.MaskedArray):
+                if np.all(np.ma.getmaskarray(tr.data)):
+                    logger.warning(f'{tr.id}: not written, has no unmasked '
+                                   'data')
+                    continue
+                out += tr.split()
+            else:
+                out.append(tr)
+        out.write(filename, format=format, **kwargs)
 
     def seedid_tag(self, **kwargs):
         """Add tiskitpy tags to seed_id"""

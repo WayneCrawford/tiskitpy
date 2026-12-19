@@ -11,7 +11,8 @@ Constructor
 
 - :meth:`SpectralDensity.from_stream <tiskitpy.SpectralDensity.from_stream>`:
     Make a :ref:`tiskitpy.SpectralDensity` object from a an obspy data
-    :class:`Stream <obspy.core.stream.Stream>`
+    :class:`Stream <obspy.core.stream.Stream>`.  :ref:`Data gaps <data_gaps>`
+    are avoided
 
 Properties
 ---------------------

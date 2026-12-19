@@ -6,10 +6,12 @@ Functions to test spectral functions
 import unittest
 import inspect
 import copy
+import io
 import logging
 from pathlib import Path
 
 import numpy as np
+from obspy.core import Stream, Trace, UTCDateTime, read
 
 from tiskitpy import SpectralDensity, TimeSpans
 from make_test_stream import make_test_stream
@@ -249,27 +251,16 @@ class TestMethods(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             cls._make_windows(tr, ws, ws, "hanning", starttimes, ts)
 
-    def test_check_for_gaps(self):
-        """Test the _check_for_gaps() function"""
-        # Test a window = data but whos power of two is larger
-        logging.disable()
-        stream = self.stream.copy()
-        st = stream[0].stats.starttime
-        et = stream[0].stats.endtime
-        duration = et-st
-
-        time_spans = TimeSpans([[st, st+duration/4],
-                                [st+duration/2, et-duration/10]])
-        stream = time_spans.split(stream) 
-        
-        stream, ungap_time_spans = SpectralDensity._check_for_gaps(stream, None)
-        sr = stream[0].stats.sampling_rate
-        self.assertEqual(len(time_spans), len(ungap_time_spans))
-        for span, ungap_span in zip(time_spans.spans, ungap_time_spans.spans):
-            for s, u in zip(span, ungap_span):
-                diff = abs(s-u)
-                # print(f'{diff=}, {1/sr=}')
-                self.assertLess(diff, 1/sr)
+    def test_integer_data(self):
+        """Spectra do not depend on the data type, even for a few counts"""
+        data = np.round(np.random.default_rng(0).normal(0, 2, 50000))
+        spects = []
+        for dtype in (np.int32, np.float32, np.float64):
+            stream = Stream([Trace(data.astype(dtype), {'channel': 'BHZ'})])
+            sd = SpectralDensity.from_stream(stream)
+            spects.append(sd.autospect('*Z'))
+        np.testing.assert_allclose(spects[0], spects[2])
+        np.testing.assert_allclose(spects[1], spects[2])
 
     def test_remove_outliers(self):
         """Test the _remove_outliers() method"""
@@ -293,6 +284,222 @@ class TestMethods(unittest.TestCase):
         self.assertEqual(len(newsts), 15)
         ft, newsts = SpectralDensity._remove_outliers(fts, sts, z_threshold=2.2)
         self.assertEqual(len(newsts), 9)
+
+
+class TestGaps(unittest.TestCase):
+    """
+    Test that data gaps are never used, whichever channel they are on
+
+    Z = 2P + noise + a slow large sine: expect Z/P = 2.00, coherence = 0.941
+    """
+    START = UTCDateTime(2013, 7, 17)  # covered by test_cat.qml
+    GAPS = [(20000, 40000), (90000, 95000), (150000, 151500)]
+    OTHER_GAPS = [(60000, 70000), (120000, 126000)]
+
+    @classmethod
+    def setUpClass(cls):
+        n = 200000
+        rng = np.random.default_rng(0)
+        cls.P = rng.normal(0, 1000, n)
+        cls.Z = (2*cls.P + rng.normal(0, 500, n)
+                 + 20000*np.sin(2*np.pi*np.arange(n)/50000))
+        cls.eq_file = str(Path(__file__).resolve().parent / "data"
+                          / "time_spans" / "test_cat.qml")
+
+    def setUp(self):
+        logging.disable()
+
+    def tearDown(self):
+        logging.disable(logging.NOTSET)
+
+    def _trace(self, data, channel, gaps=(), sampling_rate=1.):
+        if gaps:
+            data = np.ma.masked_array(data.copy(), np.zeros(len(data), bool))
+            for i, j in gaps:
+                data[i:j] = np.ma.masked
+        return Trace(data, {'network': 'XX', 'station': 'STA',
+                            'location': '00', 'channel': channel,
+                            'sampling_rate': sampling_rate,
+                            'starttime': self.START})
+
+    def _stream(self, z_gaps=(), p_gaps=(), **kwargs):
+        return Stream([self._trace(self.Z, 'BHZ', z_gaps, **kwargs),
+                       self._trace(self.P, 'BDH', p_gaps, **kwargs)])
+
+    def _n_touching(self, sd, gaps, sampling_rate=1.):
+        """Number of windows containing at least one gap sample"""
+        starts = [round((x-self.START)*sampling_rate) for x in sd.starttimes]
+        ws = round(sd.window_seconds*sampling_rate)
+        return sum(any(x < j and x+ws > i for i, j in gaps) for x in starts)
+
+    def _assert_good(self, sd, gaps):
+        z, p = sd.channel_id('*Z'), sd.channel_id('*H')
+        f = sd.freqs > 0.01
+        ratio = np.mean(np.real(sd.crossspect(p, z)/sd.autospect(p))[f])
+        self.assertAlmostEqual(ratio, 2.00, delta=0.01)
+        self.assertAlmostEqual(np.mean(np.abs(sd.coherence(p, z))[f]), 0.941,
+                               delta=0.01)
+        self.assertEqual(self._n_touching(sd, gaps), 0)
+
+    def test_gaps_by_channel(self):
+        """Gaps on either, both, or differently on each channel"""
+        for z_gaps, p_gaps in (((), ()),
+                               (self.GAPS, self.GAPS),
+                               (self.GAPS, ()),
+                               ((), self.GAPS),
+                               (self.GAPS, self.OTHER_GAPS)):
+            with self.subTest(z_gaps=z_gaps, p_gaps=p_gaps):
+                stream = self._stream(z_gaps, p_gaps)
+                all_gaps = list(z_gaps) + list(p_gaps)
+                sd = SpectralDensity.from_stream(stream, z_threshold=None)
+                self._assert_good(sd, all_gaps)
+                # Gaps do not change channel order or names
+                self.assertEqual(sd.ids, ['XX.STA.00.BHZ', 'XX.STA.00.BDH'])
+                # Split traces give the same result
+                sd_split = SpectralDensity.from_stream(stream.split(),
+                                                       z_threshold=None)
+                self.assertEqual(sd.starttimes, sd_split.starttimes)
+                np.testing.assert_array_equal(
+                    sd.crossspect('*Z', '*H'), sd_split.crossspect('*Z', '*H'))
+
+    def test_input_not_modified(self):
+        stream = self._stream(self.GAPS)
+        original = stream.copy()
+        SpectralDensity.from_stream(stream)
+        for tr, orig in zip(stream, original):
+            np.testing.assert_array_equal(np.ma.getmaskarray(tr.data),
+                                          np.ma.getmaskarray(orig.data))
+            self.assertEqual(tr.stats, orig.stats)
+
+    def test_gaps_with_options(self):
+        """Gaps plus avoid_spans, time_spans, starttimes and remove_eqs"""
+        st = self.START
+        stream = self._stream(self.GAPS, self.OTHER_GAPS)
+        gaps = self.GAPS + self.OTHER_GAPS
+        avoid = TimeSpans([[st+170000, st+175000]])
+        use = TimeSpans([[st+30000, st+65000], [st+160000, st+190000]])
+
+        def calc(**kwargs):
+            return SpectralDensity.from_stream(stream, z_threshold=None,
+                                               **kwargs)
+        self._assert_good(calc(avoid_spans=avoid), gaps+[(170000, 175000)])
+        sd = calc(time_spans=use)
+        self._assert_good(sd, gaps)
+        self.assertGreaterEqual(min(sd.starttimes), st+40000)
+        sd = calc(time_spans=use, avoid_spans=avoid)
+        self._assert_good(sd, gaps+[(170000, 175000)])
+        self.assertGreaterEqual(min(sd.starttimes), st+40000)
+        self._assert_good(calc(avoid_spans=TimeSpans([])), gaps)
+        # remove_eqs alone and combined
+        eqs = TimeSpans.from_eqs(stream, eq_file=self.eq_file)
+        eqs = [(s-st, e-st) for s, e in eqs.spans]
+        self._assert_good(calc(remove_eqs=self.eq_file), gaps+eqs)
+        self._assert_good(calc(remove_eqs=self.eq_file, avoid_spans=avoid,
+                               time_spans=TimeSpans([[st, st+190000]])),
+                          gaps+eqs+[(170000, 175000)])
+        # starttimes: the one that touches a gap is dropped
+        sd = calc(starttimes=[st+1000, st+19500, st+50000])
+        self.assertEqual(sd.starttimes, [st+1000, st+50000])
+        for kwargs in ({'time_spans': use}, {'avoid_spans': avoid},
+                       {'remove_eqs': self.eq_file}):
+            with self.assertRaises(RuntimeError):
+                calc(starttimes=[st+1000], **kwargs)
+
+    def test_edge_gaps(self):
+        """One channel starts late and ends early"""
+        stream = self._stream()
+        stream[1].trim(self.START+5000, self.START+180000)
+        sd = SpectralDensity.from_stream(stream, z_threshold=None)
+        self._assert_good(sd, [(0, 5000), (180001, 200000)])
+        # Same thing with masked edges
+        gaps = [(0, 5000), (180001, 200000)]
+        sd_mask = SpectralDensity.from_stream(self._stream((), gaps),
+                                              z_threshold=None)
+        self.assertEqual(sd.starttimes, sd_mask.starttimes)
+
+    def test_segment_one_window_long(self):
+        """Only good data is exactly as long as, or one less than, a window"""
+        st = self.START
+        stream = self._stream([(0, 5000), (5000+1024, 200000)])
+        sd = SpectralDensity.from_stream(stream, z_threshold=None)
+        self.assertEqual(sd.starttimes, [st+5000])
+        stream = self._stream([(0, 5000), (5000+1023, 200000)])
+        with self.assertRaises(ValueError):
+            SpectralDensity.from_stream(stream, z_threshold=None)
+
+    def test_sampling_rates(self):
+        """Segments start on the right sample at all sampling rates"""
+        rng = np.random.default_rng(1)
+        for sr in (0.1, 50., 62.5, 100.):
+            # Many short gaps, each followed by exactly 2 windows of data
+            first = np.cumsum(rng.integers(3, 50, 40) + 2*1024)
+            gaps = [(int(x), int(y)-2*1024)
+                    for x, y in zip(first[:-1], first[1:])]
+            with self.subTest(sampling_rate=sr):
+                stream = self._stream(gaps, (), sampling_rate=sr)
+                avail = 2*len(gaps) - 2
+                sd = SpectralDensity.from_stream(stream, window_s=1024/sr,
+                                                 z_threshold=None)
+                starts = {round((x-self.START)*sr) for x in sd.starttimes}
+                self.assertEqual(self._n_touching(sd, gaps, sr), 0)
+                for _, j in gaps:
+                    self.assertTrue({j, j+1024} <= starts)
+                self.assertGreater(sd.n_windows, avail)
+                self.assertAlmostEqual(sd.window_seconds, 1024/sr)
+
+    def test_cutout_and_write(self):
+        """Cut-out data are avoided, before and after writing to miniSEED"""
+        st = self.START
+        cut = TimeSpans([[st+i, st+j-1] for i, j in self.GAPS]
+                        ).cutout(self._stream())
+        # Only one channel has a gap at the start
+        cut[1].data[:3000] = np.ma.masked
+        gaps = self.GAPS + [(0, 3000)]
+        avoid = TimeSpans([[st+170000, st+175000]])
+        buf = io.BytesIO()
+        cut.write(buf, format='MSEED')
+        buf.seek(0)
+        sds = [SpectralDensity.from_stream(x, z_threshold=None,
+                                           avoid_spans=avoid)
+               for x in (cut, read(buf, format='MSEED'))]
+        for sd in sds:
+            self._assert_good(sd, gaps + [(170000, 175000)])
+        self.assertEqual(sds[0].starttimes, sds[1].starttimes)
+
+    def test_avoid_constant(self):
+        """Zero-filled gaps are avoided, on either channel, unless disabled"""
+        st = self.START
+        for channels in ((0, 1), (0,), (1,)):
+            with self.subTest(channels=channels):
+                stream = self._stream()
+                for k in channels:
+                    stream[k].data = stream[k].data.copy()
+                    for i, j in self.GAPS:
+                        stream[k].data[i:j] = 0
+                sd = SpectralDensity.from_stream(stream, z_threshold=None)
+                self._assert_good(sd, self.GAPS)
+                # Same as for masked data
+                sd_mask = SpectralDensity.from_stream(
+                    self._stream(*[self.GAPS if k in channels else ()
+                                   for k in (0, 1)]), z_threshold=None)
+                self.assertEqual(sd.starttimes, sd_mask.starttimes)
+                np.testing.assert_array_equal(sd.crossspect('*Z', '*H'),
+                                              sd_mask.crossspect('*Z', '*H'))
+                sd = SpectralDensity.from_stream(stream, z_threshold=None,
+                                                 avoid_constant=None)
+                self.assertGreater(self._n_touching(sd, self.GAPS), 0)
+        sd = SpectralDensity.from_stream(stream, z_threshold=None,
+                                         starttimes=[st+1000, st+25000])
+        self.assertEqual(sd.starttimes, [st+1000])
+        # One channel is dead
+        stream[1].data = np.zeros(len(stream[1]))
+        with self.assertRaisesRegex(ValueError, 'XX.STA.00.BDH'):
+            SpectralDensity.from_stream(stream)
+
+    def test_all_gap(self):
+        with self.assertRaises(ValueError):
+            SpectralDensity.from_stream(
+                self._stream([(0, 100000)], [(100000, 200000)]))
 
 
 def suite():

@@ -29,6 +29,7 @@ information, as described in :ref:`clean_sequences`
   functions
   periodic_transients
   avoid_eqs
+  data_gaps
   examples
   clean_sequences
   programmers

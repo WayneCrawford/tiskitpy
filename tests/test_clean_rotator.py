@@ -8,9 +8,13 @@ import unittest
 import inspect
 from pathlib import Path
 
+import numpy as np
+from obspy.core import Stream, Trace, UTCDateTime
 from obspy.core.stream import read as stream_read
+from scipy.signal import butter, lfilter
 
-from tiskitpy import CleanRotator
+from tiskitpy import CleanRotator, TimeSpans
+from tiskitpy.clean_rotator import rotate_clean
 from tiskitpy.util_classes import CleanSequence as CS
 
 
@@ -42,6 +46,103 @@ class TestMethods(unittest.TestCase):
         self.assertEqual(rotZ.get_id(), 'XS.S10D..LHZ')
         self.assertEqual(CS.seedid_tag(rotZ).get_id(), 'XS.S10D.-ROT.LHZ')
         self.assertEqual(CS.seedid_tag(rotZ, 'min_code').get_id(), 'XS.S10D.-ROT.LHZ')
+
+
+START = UTCDateTime(2020, 1, 1)
+
+
+def _trace(data, channel, gaps=()):
+    if gaps:
+        data = np.ma.masked_array(data.copy(), np.zeros(len(data), bool))
+        for i, j in gaps:
+            data[i:j] = np.ma.masked
+    return Trace(data, {'network': 'XX', 'station': 'STA', 'location': '00',
+                        'channel': channel, 'starttime': START})
+
+
+def _is_masked(n, gaps):
+    mask = np.zeros(n, bool)
+    for i, j in gaps:
+        mask[i:j] = True
+    return mask
+
+
+class TestGaps(unittest.TestCase):
+    """Test data with gaps.  Z is tilted by 3 degrees towards channel 1"""
+    N = 100000
+    GAPS = {'BHZ': [(20000, 25000)], 'BH1': [(24000, 30000)],
+            'BH2': [(70000, 70001)], 'BDH': [(50000, 60000)]}
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        b, a = butter(2, 0.01)
+
+        def noise(amp):
+            return lfilter(b, a, rng.normal(0, amp, cls.N))
+        h1, h2 = noise(1e5), noise(1e5)
+        cls.data = {'BDH': rng.normal(0, 10, cls.N),
+                    'BHZ': rng.normal(0, 10, cls.N) + np.sin(np.radians(3))*h1,
+                    'BH1': h1, 'BH2': h2}
+
+    def _stream(self, gaps={}):
+        return Stream([_trace(v, k, gaps.get(k, ()))
+                       for k, v in self.data.items()])
+
+    def test_calculate(self):
+        # Data in the gaps are not used, even if they are horrible
+        stream = self._stream(self.GAPS)
+        for tr in stream:
+            tr.data.data[tr.data.mask] = 1e9
+        for inp in (stream, stream.split()):
+            rotator = CleanRotator(inp, remove_eqs=False, verbose=False)
+            self.assertAlmostEqual(rotator.angle, 3., delta=0.02)
+            self.assertAlmostEqual((rotator.azimuth + 180) % 360, 180, delta=1)
+            # Only gaps on the seismometer channels are avoided
+            self.assertEqual(
+                rotator.avoided_spans,
+                TimeSpans([[START+20000, START+29999],
+                           [START+70000, START+70000]]))
+
+    def test_rotate_clean(self):
+        """rotate_clean() is the same as CleanRotator() then apply()"""
+        stream = self._stream()
+        rotator = CleanRotator(stream, remove_eqs=False, verbose=False)
+        for horiz_too in (False, True):
+            rotated, angle, azimuth = rotate_clean(
+                stream, horiz_too=horiz_too, remove_eqs=False, verbose=False)
+            self.assertEqual((angle, azimuth),
+                             (rotator.angle, rotator.azimuth))
+            self.assertEqual(rotated,
+                             rotator.apply(stream, horiz_too=horiz_too))
+
+    def test_avoid_spans_without_eqs(self):
+        spans = TimeSpans([[START+1000, START+2000]])
+        rotator = CleanRotator(self._stream(), remove_eqs=False,
+                               avoid_spans=spans, verbose=False)
+        self.assertEqual(rotator.avoided_spans, spans)
+
+    def test_apply(self):
+        full = self._stream()
+        rotator = CleanRotator(full, remove_eqs=False, verbose=False)
+        seis_gaps = self.GAPS['BHZ'] + self.GAPS['BH1'] + self.GAPS['BH2']
+        stream = self._stream(self.GAPS)
+        for inp in (stream, stream.split()):
+            for horiz_too in (False, True):
+                expected = dict(self.GAPS, BHZ=seis_gaps)
+                if horiz_too:
+                    expected.update(BH1=seis_gaps, BH2=seis_gaps)
+                ref = rotator.apply(full, horiz_too=horiz_too)
+                rotated = rotator.apply(inp, horiz_too=horiz_too)
+                self.assertEqual(len(rotated), 4)
+                for code, gaps in expected.items():
+                    tr = rotated.select(channel=code)[0]
+                    mask = _is_masked(self.N, gaps)
+                    np.testing.assert_array_equal(
+                        np.ma.getmaskarray(tr.data), mask)
+                    np.testing.assert_allclose(
+                        tr.data.compressed(),
+                        ref.select(channel=code)[0].data[~mask])
 
 
 def suite():

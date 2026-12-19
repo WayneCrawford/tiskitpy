@@ -11,7 +11,9 @@ from obspy import UTCDateTime
 from .time_spans import TimeSpans
 from .cleaned_stream import CleanedStream
 from .util_classes import SeisRotate, CleanSequence as CS
-from .util_functions import get_stream_dtype, set_stream_dtype
+from .util_functions import (get_stream_dtype, set_stream_dtype,
+                             stream_merge_masked)
+from .util_functions.masked_data import GapMask, interpolate_masked
 from .logger import init_logger
 
 logger = init_logger()
@@ -46,7 +48,8 @@ class CleanRotator:
 
         Args:
             stream (Stream): input data, must have a \\*Z, \\*[1|N] and \\*[2|E]
-                channel
+                channel.  Data gaps (masked samples or breaks between traces
+                of the same channel) in any of these are avoided
             avoid_spans (:class:`TimeSpans`): timespans to avoid
             plot (bool): Plot comparision of original and rotated vertical
             quickTest (bool): Only run one day's data and do not save results
@@ -66,11 +69,17 @@ class CleanRotator:
             N_E_comps (tuple): the horizontal subsource codes whose relative
                 geometry correponds to ("N", "E")
         """
+        stream = stream_merge_masked(stream)
         self.avoided_spans = self._make_eq_spans(
             remove_eqs, stream[0].stats, verbose, save_eq_file
         )
         if avoid_spans is not None:
             self.avoided_spans += avoid_spans
+        seis_traces = SeisRotate._get_seis_traces(stream, N_E_comps)
+        self.avoided_spans += TimeSpans.from_gaps(Stream(list(seis_traces)))
+        # Gaps must be interpolated to be able to filter
+        for tr in stream:
+            tr.data = interpolate_masked(tr.data)
         filtstream = self._filtstream(stream, filt_band)
         srData = SeisRotate(filtstream, H_over_Z=H_over_Z, N_E_comps=N_E_comps)
         (ang, azi, var_red) = srData.calc_zrotate_opt(
@@ -114,7 +123,7 @@ class CleanRotator:
         elif remove_eqs is True:
             return TimeSpans.from_eqs(
                 (stats.starttime, stats.endtime), save_eq_file=save_eq_file)
-        return None
+        return TimeSpans([])
 
     def _plot_filtered_stream(self, stream, filt_band):
         viewstream = stream.copy()
@@ -139,6 +148,11 @@ class CleanRotator:
         """
         Rotates vertical channel to minimize noise
 
+        Gaps (masked samples, or breaks between traces of the same channel)
+        are masked in the output.  The vertical channel is masked wherever
+        any of the 3 seismometer channels has a gap, as are the horizontals if
+        ``horiz_too`` is True.
+
         Arguments:
             stream (Stream): data, must have \\*Z, \\*[1|N] and \\*[2|E]
                 channels
@@ -152,10 +166,12 @@ class CleanRotator:
               :class:`numpy.dtype`: the given dtype
               False: Don't change the dtype
         Returns:
-            strm_rot (Stream): rotated stream
+            strm_rot (:class:`CleanedStream`): rotated stream, one trace per
+                channel.  Use its ``write()`` method if there are gaps
         """
-        stream = stream.copy()  # Protect the input stream
-        
+        # One trace per channel. Also protects the input stream
+        stream = stream_merge_masked(stream)
+
         if set_dtype is True:
             dtype = get_stream_dtype (stream)
         elif isinstance(set_dtype, np.dtype):
@@ -163,7 +179,21 @@ class CleanRotator:
         elif set_dtype is not False:
             raise TypeError(f'{type(set_dtype)=} is neither bool nor numpy.dtype')
 
+        # Interpolate the gaps, to be masked again at the end
+        original = stream
+        stream = original.copy()
+        for tr in stream:
+            tr.data = interpolate_masked(tr.data)
         seis_stream, other_stream = SeisRotate.separate_streams(stream)
+        seis_ids = [tr.id for tr in seis_stream]
+        own_gaps = {tr.id: GapMask(tr) for tr in original
+                    if tr.id in seis_ids}
+        all_gaps = GapMask(seis_stream[0])
+        for gap in own_gaps.values():
+            all_gaps.add(gap)
+        if other_stream is not None:
+            other_stream = Stream([tr for tr in original
+                                   if tr.id not in seis_ids])
         if self.angle > rot_limit:
             # Choose error over warning to avoid problems downstream
             # (the user can always use a "try" to bypass the error)
@@ -172,7 +202,10 @@ class CleanRotator:
         srData.zrotate(self.angle, self.azimuth, horiz_too)
         srData.Z.data = np.divide(srData.Z.data, self.H_over_Z)
         srData.Z = CS.tag(srData.Z, self.trans_code)
-        
+        all_gaps.apply(srData.Z)
+        for tr in (srData.N, srData.E):
+            (all_gaps if horiz_too else own_gaps[tr.id]).apply(tr)
+
         if other_stream is None:
             return_stream = srData.stream()
         else:
@@ -218,5 +251,5 @@ def rotate_clean(stream, avoid_spans=None, horiz_too=False, plot=False,
     """
     obj = CleanRotator(stream, avoid_spans, plot, quickTest, remove_eqs,
                        uselogvar, verbose, filt_band)
-    return obj.apply(stream), obj.rot_angle, obj.rot_azimuth
+    return obj.apply(stream, horiz_too=horiz_too), obj.angle, obj.azimuth
 

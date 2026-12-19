@@ -13,6 +13,10 @@ Constructor
   lists of [start_time, end_time]s.
 - :meth:`TimeSpans.from_eqs <tiskitpy.TimeSpans.from_eqs>`: create an object
   of TimeSpans to avoid, based on an earthquake catalog.
+- :meth:`TimeSpans.from_gaps <tiskitpy.TimeSpans.from_gaps>`: create an object
+  covering the data gaps in a stream
+- :meth:`TimeSpans.from_constant <tiskitpy.TimeSpans.from_constant>`: create an
+  object covering constant data (usually filled gaps) in a stream
 
 Properties
 ----------------------
@@ -27,10 +31,12 @@ Methods
 Modify a Trace or Stream
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-- :meth:`cutout <tiskitpy.ResponseFunctions.cutout>`: cuts out data in the time spans
+- :meth:`cutout <tiskitpy.TimeSpans.cutout>`: cut out data in the time spans, leaving
+  :ref:`gaps <data_gaps>` (masked samples)
 - :meth:`interp <tiskitpy.TimeSpans.interp>`: linearly interpolate values within the time
   spans from their value at the span start to their value at the span end
 - :meth:`zero <tiskitpy.TimeSpans.zero>`: set values within the time spans to zero
+- :meth:`split <tiskitpy.TimeSpans.split>`: only keep data within the time spans
 
 Other
 ^^^^^^^^^^^^^^^^^^^^^^^^^

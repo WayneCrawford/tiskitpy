@@ -23,3 +23,11 @@ kwargs={'inv': inv, 'z_threshold': None}
 sd =   SpectralDensity.from_stream(Z, **kwargs)
 sd_z = SpectralDensity.from_stream(Z, avoid_spans=ts, **kwargs)
 SpectralDensity.plots([sd, sd_z])  # , outfile='6_TimeSpans_spect_both.png')
+
+# Cut the data out of the stream, leaving a gap
+Zc = ts.cutout(Z)  # Returns a CleanedStream object
+print(Zc)
+# Zc.write('Z_cut.mseed', format='MSEED')
+
+# The spectra avoid the gap
+sd_c = SpectralDensity.from_stream(Zc, **kwargs)

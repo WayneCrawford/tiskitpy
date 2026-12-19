@@ -1,3 +1,5 @@
+.. _avoid_eqs:
+
 **************************************************************
 Avoiding earthquakes and other noisy data
 **************************************************************
@@ -21,7 +23,8 @@ and provide the following properties:
 Default behavior
 =================
 
-By default ``remove_eqs=True`` for each constructors, so they
+By default, :py:meth:`CleanRotator` has ``remove_eqs=True`` and the others
+have ``remove_eqs=False``. If it is ``True``, they
 will run :py:meth:`TimeSpans.from_eqs` to generate time spans to avoid based
 on the USGS earthquake catalog (online or saved in a local file by a previous call).
 The ``z_threshold`` parameter of
@@ -30,9 +33,13 @@ threshold for eliminating
 outliers in the calculated spectra: this may add to the time spans that are
 "avoided".
 
-The object property ``avoid_spans`` indicates all of the time spans avoided:
-earthquake spans, spans added using ``avoid_spans`` and any time spans rejected
-using the z_threshold (:py:class:`SpectralDensity` only)
+Data gaps and constant (for example, zero-filled) data are always avoided, see
+:ref:`data_gaps`.
+
+The object property ``avoided_spans`` indicates all of the time spans avoided:
+earthquake spans, spans added using ``avoid_spans``, data gaps, and any time
+spans rejected because of constant data or the z_threshold
+(:py:class:`SpectralDensity` and :py:class:`DataCleaner` only)
 
 
 Adding/modifying time spans to avoid
@@ -42,6 +49,10 @@ If the user sets ``remove_eqs`` to a string, this must correspond to the name
 of a local file in QuakeML format.
 
 The user can specify ``avoid_spans`` for other time spans to avoid.
+
+For :py:meth:`SpectralDensity.from_stream` and :py:meth:`DataCleaner`, the user
+can also specify ``time_spans``, to ONLY use data within these time spans.  This
+can be combined with ``avoid_spans`` and ``remove_eqs``.
 
 The user can also specify another earthquake catalog to avoid (using the
 default input paramters for :py:meth:`TimeSpans.from_eqs`) by setting

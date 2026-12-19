@@ -3,9 +3,11 @@
 """
 Functions to test spectral functions
 """
+import io
 import unittest
 
-from obspy.core.stream import read
+import numpy as np
+from obspy.core import Stream, Trace, UTCDateTime, read
 
 from tiskitpy import SpectralDensity, DataCleaner
 from tiskitpy.util_classes import CleanSequence as CS
@@ -122,6 +124,122 @@ class TestMethods(unittest.TestCase):
                 self.assertEqual([sdf_cleaned.clean_sequence(x) for x in sdf_cleaned.ids],
                                  dc['clean_seqs'])
                 self.assertEqual(sdf_cleaned.ids, dc['out_ids'])
+
+START = UTCDateTime(2020, 1, 1)
+
+
+def _trace(data, channel, gaps=()):
+    if gaps:
+        data = np.ma.masked_array(data.copy(), np.zeros(len(data), bool))
+        for i, j in gaps:
+            data[i:j] = np.ma.masked
+    return Trace(data, {'network': 'XX', 'station': 'STA', 'location': '00',
+                        'channel': channel, 'starttime': START})
+
+
+def _is_masked(n, gaps):
+    mask = np.zeros(n, bool)
+    for i, j in gaps:
+        mask[i:j] = True
+    return mask
+
+
+class TestGaps(unittest.TestCase):
+    """
+    Test that apply() cleans all of the data and keeps the gaps
+
+    Z = 2P + noise (std=100), so that cleaned Z should be the noise
+    """
+    N = 50000
+    Z_GAPS = [(10000, 15000), (30000, 30001)]
+    P_GAPS = [(14000, 18000), (40000, 41000)]
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        cls.P = rng.normal(0, 1000, cls.N)
+        cls.noise = rng.normal(0, 100, cls.N)
+        cls.Z = 2*cls.P + cls.noise
+        cls.H = rng.normal(0, 1000, cls.N)
+        cls.cleaner = DataCleaner(cls._stream(), ['*H'])
+
+    @classmethod
+    def _stream(cls, z_gaps=(), p_gaps=()):
+        return Stream([_trace(cls.Z, 'BHZ', z_gaps),
+                       _trace(cls.P, 'BDH', p_gaps),
+                       _trace(cls.H, 'BH1')])
+
+    def _check_z(self, cleaned, mask, start=0):
+        """Check the cleaned Z trace"""
+        z = cleaned.select(channel='*Z')[0]
+        self.assertEqual(z.stats.clean_sequence, ['XX.STA.00.BDH'])
+        self.assertEqual(z.stats.starttime, START + start)
+        np.testing.assert_array_equal(np.ma.getmaskarray(z.data), mask)
+        for i in range(0, self.N - start, 5000):  # everywhere is cleaned
+            error = (z.data - self.noise[start:])[i: i+5000]
+            if np.ma.count(error) > 0:
+                self.assertLess(np.ma.std(error), 50)
+
+    def test_apply(self):
+        z_mask = _is_masked(self.N, self.Z_GAPS)
+        p_mask = _is_masked(self.N, self.P_GAPS)
+        stream = self._stream(self.Z_GAPS, self.P_GAPS)
+        original = stream.copy()
+        cleaned = self.cleaner.apply(stream)
+        self.assertEqual(len(cleaned), 3)
+        # Z is masked where either channel has a gap, others only where they do
+        self._check_z(cleaned, z_mask | p_mask)
+        np.testing.assert_array_equal(
+            cleaned.select(channel='*H')[0].data.mask, p_mask)
+        np.testing.assert_array_equal(
+            np.ma.getmaskarray(cleaned.select(channel='*1')[0].data), p_mask)
+        for tr, orig in zip(stream, original):  # Input is not modified
+            np.testing.assert_array_equal(np.ma.getmaskarray(tr.data),
+                                          np.ma.getmaskarray(orig.data))
+            np.testing.assert_array_equal(tr.data, orig.data)
+
+        # Split traces give the same result
+        for tr, tr_split in zip(cleaned, self.cleaner.apply(stream.split())):
+            self.assertEqual(tr.id, tr_split.id)
+            np.testing.assert_array_equal(np.ma.getmaskarray(tr.data),
+                                          np.ma.getmaskarray(tr_split.data))
+            np.testing.assert_allclose(np.ma.compressed(tr.data),
+                                       np.ma.compressed(tr_split.data))
+
+        # The result can be written, and used to calculate spectra
+        cleaned.write(io.BytesIO(), format='MSEED')
+        sd = SpectralDensity.from_stream(cleaned)
+        self.assertLess(np.mean(np.abs(sd.coherence('*Z', '*H'))), 0.2)
+
+    def test_apply_no_gaps(self):
+        cleaned = self.cleaner.apply(self._stream())
+        for tr in cleaned:
+            self.assertNotIsInstance(tr.data, np.ma.MaskedArray)
+        self._check_z(cleaned, np.zeros(self.N, bool))
+
+    def test_apply_integers(self):
+        stream = self._stream(self.Z_GAPS)
+        for tr in stream:
+            tr.data = tr.data.astype(np.int32)
+        cleaned = self.cleaner.apply(stream)
+        self.assertEqual({x.data.dtype for x in cleaned}, {np.dtype('int32')})
+        self._check_z(cleaned, _is_masked(self.N, self.Z_GAPS))
+
+    def test_apply_late_start(self):
+        """Noise channel starts late, whichever way its name sorts"""
+        for code in ('BAH', 'BZH'):
+            with self.subTest(channel=code):
+                stream = self._stream()
+                stream[1].stats.channel = code
+                cleaner = DataCleaner(stream, ['*H'])
+                stream[1].trim(START + 50)
+                cleaned = cleaner.apply(stream)
+                self.assertEqual({x.stats.channel for x in cleaned},
+                                 {'BHZ', code, 'BH1'})
+                z = cleaned.select(channel='*Z')[0]
+                self.assertEqual(z.stats.starttime, START + 50)
+                self.assertLess(np.std(z.data - self.noise[50:]), 50)
+
 
 def suite():
     return unittest.makeSuite(TestMethods, "test")

@@ -41,6 +41,10 @@ class TestMethods(unittest.TestCase):
                 10/in_tr.stats.sampling_rate,
                 delta=0.5/srate)
 
+        # Verify that traces stay in order
+        self.assertEqual([x.id for x in out_stream],
+                         [x.id for x in test_stream])
+
         # Verify that a stream that is too desynchronized returns None
         test_stream = self.stream.copy()
         datalen = len(test_stream[0]) 

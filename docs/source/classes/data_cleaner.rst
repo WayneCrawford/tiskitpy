@@ -16,7 +16,8 @@ Cleaning
 ^^^^^^^^^^^^
 
 - :meth:`apply_to_sdf <tiskitpy.DataCleaner.apply_to_sdf>`: Clean an existing spectral density function (approximation).
-- :meth:`apply <tiskitpy.DataCleaner.apply>`: Clean a data stream
+- :meth:`apply <tiskitpy.DataCleaner.apply>`: Clean a data stream.  :ref:`Data gaps <data_gaps>`
+  are kept
 - :meth:`apply_to_streams_sdf <tiskitpy.DataCleaner.apply_to_streams_sdf>`: Calculate SpectralDensity function directly
   from the input stream
 
