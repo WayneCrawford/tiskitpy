@@ -24,10 +24,10 @@ ResponseFunctions example code
 .. code-block:: none
 
     ResponseFunctions object:
-        input_channel='XS.S11D..LDH'
-        output_channels=['XS.S11D..LDH', 'XS.S11D..LH1', 'XS.S11D..LH2', 'XS.S11D..LHZ']
+        input_channel_id='XS.S11D..LDH'
+        output_channel_ids=['XS.S11D..LDH', 'XS.S11D..LH1', 'XS.S11D..LH2', 'XS.S11D..LHZ']
         noise_channels=['output', 'output', 'output', 'output']
-        n_windows=81
+        n_windows=229
 
 .. code-block:: python
 
@@ -39,9 +39,12 @@ ResponseFunctions example code
 
 The response_function only plots where there is significant coherence between the
 two channels.
-in this example, the pressure channel (LDH) only has a viable frequency response
+In this example, the pressure channel (LDH) has a clear frequency response
 function with:
 
 - itself (duh, with a value of 1)
 - the vertical channel, in the compliance and microseism bands
+
+Its coherence with the horizontal channels is weak, and only significant at some of
+the microseism band frequencies, where the uncertainties are large.
 

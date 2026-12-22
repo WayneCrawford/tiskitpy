@@ -84,6 +84,7 @@ class ResponseFunctions(object):
                 },
                 attrs={
                     "n_winds": 0,
+                    "n_independent_winds": 0,
                     "input_clean_sequence": []
                 },
             )
@@ -123,6 +124,7 @@ class ResponseFunctions(object):
                 },
                 attrs={
                     "n_winds": sdf.n_windows,
+                    "n_independent_winds": sdf.n_independent_windows,
                     "input_clean_sequence": clean_sequence
                 }
             )
@@ -194,6 +196,14 @@ class ResponseFunctions(object):
         return self._ds.attrs["n_winds"]
 
     @property
+    def n_independent_windows(self):
+        """
+        Number of independent windows with the same statistical uncertainty.
+        See :attr:`SpectralDensity.n_independent_windows`
+        """
+        return self._ds.attrs["n_independent_winds"]
+
+    @property
     def noise_channels(self):
         """Names of the noise channel for each rf"""
         return list(self._ds.coords["noise_channel"].values)
@@ -205,7 +215,8 @@ class ResponseFunctions(object):
         Args:
             prob (float): significance level (between 0 and 1)
         """
-        return baseutils.coherence_significance_level(self.n_windows, prob)
+        return baseutils.coherence_significance_level(
+            self.n_independent_windows, prob)
 
     def output_units(self, output_channel_id):
         """Frequency response function output channel units"""
@@ -420,7 +431,7 @@ class ResponseFunctions(object):
         Gxy = spect_density.crossspect(input, output)
         Gyx = spect_density.crossspect(output, input)
         # Crawford et al. 1991 eqn 4,  from BP2010 eqn 9.90
-        H_err = np.sqrt((np.ones(coh.shape) - coh) / (2*coh*self.n_windows))
+        H_err = np.sqrt((np.ones(coh.shape) - coh) / (2*coh*self.n_independent_windows))
         possible_noise_channels = ("output", "input", "equal", "unknown")
         if not noise_channel in possible_noise_channels:
             raise ValueError(f"{noise_channel=} not in {possible_noise_channels}")
@@ -690,25 +701,12 @@ class ResponseFunctions(object):
             goods = np.logical_and(goods, coh > self.coh_signif(0.95))
             # goods = coh > self.coh_signif(0.95)
 
-            # for n == 1, should do nothing, for n == 2, shift once, etc
-            if n_to_reject > 1:
-                goods_orig = goods.copy()
-                # calc n values for both sides: 2=>0, 3,4=>1, 5,6->2, etc
-                both_sides = int(np.floor((n_to_reject - 1) / 2))
-                # Shift to both sides
-                for n in range(1, both_sides + 1):
-                    goods = np.logical_and(
-                        goods, np.roll(goods_orig, n)
-                    )
-                    goods = np.logical_and(
-                        goods, np.roll(goods_orig, -n)
-                    )
-                if n_to_reject % 2 == 0:  # IF EVEN, roll in one from above
-                    goods = np.logical_and(
-                        goods,
-                        goods_orig.roll(
-                            f=-both_sides - 1, fill_value=goods_orig[-1]
-                        ),
-                    )
+            # Also require the neighbors to be good: 1=>none, 2=>1 above,
+            # 3=>1 on each side, 4=>1 below and 2 above, etc.
+            # Neighbors beyond the ends of the spectrum are ignored
+            n_below, n_above = (n_to_reject - 1) // 2, n_to_reject // 2
+            padded = np.pad(goods, (n_below, n_above), constant_values=True)
+            goods = np.all([padded[i: i + len(goods)]
+                            for i in range(n_to_reject)], axis=0)
             H[~goods] = 0
         return H

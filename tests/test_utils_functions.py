@@ -53,11 +53,13 @@ class TestMethods(unittest.TestCase):
             get_full_id('?1', self.stream)
         
     def test_coherence_significance_level(self):
-        """Test add_trace()"""
-        self.assertTrue(np.isnan(coherence_significance_level(1)))
-        self.assertEqual(coherence_significance_level(2), 1)
-        self.assertAlmostEqual(coherence_significance_level(10),  0.7260366)
-        self.assertAlmostEqual(coherence_significance_level(100), 0.2435283)
+        """Test coherence_significance_level()"""
+        self.assertEqual(coherence_significance_level(1), 1)
+        # 2 windows: the coherence of incoherent data is uniform from 0 to 1
+        self.assertAlmostEqual(coherence_significance_level(2), 0.95)
+        self.assertAlmostEqual(coherence_significance_level(2, 0.3), 0.3)
+        self.assertAlmostEqual(coherence_significance_level(10), 0.2831288)
+        self.assertAlmostEqual(coherence_significance_level(100), 0.0298067)
         with self.assertRaises(ValueError):
             coherence_significance_level(-1)
         

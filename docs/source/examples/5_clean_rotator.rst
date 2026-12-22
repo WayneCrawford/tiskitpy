@@ -17,10 +17,10 @@ CleanRotator example code
 
 .. code-block:: console
 
-    [INFO] Didn't find local EQ file '20161210-20161211_MM5.85_eqcat.qml', reading from USGS online catalog...
+    [INFO] Didn't find local EQ file '.time_spans/20161210-20161211_MM5.85_eqcat.qml', reading from USGS online catalog...
     [INFO] Done
-    [INFO] writing catalog to "20161210-20161211_MM5.85_eqcat.qml"
-    [INFO] CleanRotator: angle, azimuth, var_red =  0.09,  212.3, 0.75
+    [INFO] writing catalog to ".time_spans/20161210-20161211_MM5.85_eqcat.qml"
+    [INFO] CleanRotator: angle, azimuth, var_red =  0.10,  219.5, 0.72
 
 .. code-block:: python
 
@@ -53,7 +53,7 @@ CleanRotator example code
 
 .. code-block:: console
 
-    [INFO] z_threshold=3, rejected 2% of windows (2/84)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
 
 .. image:: images/5_CleanRotator_spect_compare.png
    :width: 564

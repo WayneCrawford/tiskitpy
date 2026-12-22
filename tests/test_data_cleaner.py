@@ -26,9 +26,9 @@ class TestMethods(unittest.TestCase):
         self.window_s = 100.0
 
         self.stream, self.sineparms = make_test_stream()
-        self.dc1 = DataCleaner(self.stream, remove_list=["XX.STA.00.BX1"],
+        self.dc1 = DataCleaner(self.stream, remove_list=["XX.STA.00.BX1"], overlap=0,
                                window_s=self.window_s)
-        self.dc12 = DataCleaner(self.stream, remove_list=["*1", "*2"],
+        self.dc12 = DataCleaner(self.stream, remove_list=["*1", "*2"], overlap=0,
                                 window_s=self.window_s)
 
     def test_str(self):

@@ -21,8 +21,11 @@ class TestMethods(unittest.TestCase):
 
     def setUp(self):
         self.stream, self.sineparms = make_test_stream()
-        sd = SpectralDensity.from_stream(self.stream, window_s=100.0)
+        sd = SpectralDensity.from_stream(self.stream, window_s=100.0,
+                                         overlap=0)
         self.xf = ResponseFunctions(sd, "XX.STA.00.BX1")
+        self.sd_overlap = SpectralDensity.from_stream(self.stream,
+                                                      window_s=100.0)
 
     def test_str(self):
         """Test __str__ function"""
@@ -54,8 +57,54 @@ class TestMethods(unittest.TestCase):
         )
     def test_coh_signif(self):
         """Test coherence significance levels"""
-        self.assertAlmostEqual(self.xf.coh_signif(), 0.88113, places=4)
-        self.assertAlmostEqual(self.xf.coh_signif(0.5), 0.541196, places=4)
+        self.assertAlmostEqual(self.xf.coh_signif(), 1 - 0.05**(1/5), places=4)
+        self.assertAlmostEqual(self.xf.coh_signif(0.5), 1 - 0.5**(1/5), places=4)
+
+    def test_n_to_reject(self):
+        """Only keep values with enough coherent neighbors"""
+        coh = np.zeros(30)
+        for i, j in ((3, 4), (7, 9), (12, 15), (18, 22), (25, 30)):
+            coh[i:j] = 1.  # runs of 1, 2, 3 and 4, and 5 at the end
+        f = np.arange(30.)
+        for n, expected in (
+                (0, range(30)),
+                (1, [3, 7, 8, 12, 13, 14, 18, 19, 20, 21, *range(25, 30)]),
+                (2, [7, 12, 13, 18, 19, 20, *range(25, 30)]),
+                (3, [13, 19, 20, 26, 27, 28, 29]),
+                (4, [19, 26, 27, 28, 29])):
+            with self.subTest(n_to_reject=n):
+                H = self.xf._zero_bad(np.ones(30), coh, n, f, None, None)
+                self.assertEqual(list(np.flatnonzero(H)), list(expected))
+                # Also works from the constructor
+                ResponseFunctions(self.sd_overlap, "XX.STA.00.BX1",
+                                  n_to_reject=n)
+        # Each end of the spectrum is independent of the other
+        coh = np.zeros(30)
+        coh[:3] = 1.
+        for n, low, high in ((1, [0, 1, 2], [27, 28, 29]),
+                             (2, [0, 1], [27, 28, 29]),
+                             (3, [0, 1], [28, 29]),
+                             (4, [0], [28, 29]),
+                             (5, [0], [29])):
+            for c, expected in ((coh, low), (coh[::-1], high)):
+                with self.subTest(n_to_reject=n, expected=expected):
+                    H = self.xf._zero_bad(np.ones(30), c, n, f, None, None)
+                    self.assertEqual(list(np.flatnonzero(H)), expected)
+
+    def test_overlap(self):
+        """Uncertainties use the number of independent windows"""
+        self.assertAlmostEqual(self.xf.n_independent_windows, 6)
+        sd, x, y = self.sd_overlap, "XX.STA.00.BX1", "XX.STA.00.BX2"
+        xf = ResponseFunctions(sd, x, n_to_reject=0)
+        self.assertEqual(xf.n_windows, sd.n_windows)
+        self.assertEqual(xf.n_independent_windows, sd.n_independent_windows)
+        self.assertLess(xf.n_independent_windows, xf.n_windows)
+        self.assertEqual(xf.coh_signif(), sd.coh_signif())
+        coh = sd.coherence(x, y)
+        np.testing.assert_allclose(
+            xf._ds["uncert_mult"].sel(input=x, output=y).values,
+            np.sqrt((1-coh) / (2*coh*sd.n_independent_windows)),
+            atol=1e-8)  # 1-coh has rounding errors if coh ~ 1
 
     def test_values(self):
         """Test frequency response function retrieval and returned values"""

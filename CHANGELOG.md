@@ -1,3 +1,42 @@
+## 2.7.1
+
+- **Changes that could affect existing scripts**
+    - ``SpectralDensity.from_stream()`` overlaps windows by default, by an amount that
+      depends on the window type (65% for the default, ``prol4pi``). Spectra
+      have less scatter, but ``n_windows``, and which windows ``z_threshold``
+      rejects, change.  Set ``overlap=0`` for the previous behavior
+- New features
+    - ``overlap`` parameter for ``SpectralDensity()`` and
+      ``SpectralDensity.from_stream()`` (and therefore ``DataCleaner()``)
+    - ``SpectralDensity.overlap`` property
+    - ``n_independent_windows`` property for ``SpectralDensity`` and
+      ``ResponseFunctions``.  Coherence significance levels and response function
+      uncertainties use it, because overlapping windows are not independent
+- BUGFIXES that could change results
+    - ``coh_signif()`` and ``coherence_significance_level()`` were much too high (for
+      example, 0.24 instead of 0.03 for 100 windows).  ``DataCleaner`` and
+      ``ResponseFunctions`` now use more frequencies: those whose coherence is between
+      the new and old levels. To use fewer, increase ``n_to_reject`` or set
+      ``min_freq`` and ``max_freq``
+    - ``SpectralDensity.from_stream()``: windows could include the last sample
+      of a span in ``avoid_spans`` or ``remove_eqs``, and single-sample spans
+      were ignored. These spans now give the same windows as a data
+      gap covering the same samples.  Windows after a span
+      can start one sample later than before
+    - ``SpectralDensity.avoided_spans``:
+        - Spans end at the last unused sample (was the first used sample), so
+          that using them as ``avoid_spans`` still selects the same windows
+        - Failed if the object had no data end time
+    - ``ResponseFunctions`` and ``DataCleaner`` crashed if ``n_to_reject`` was an even
+      number greater than zero
+    - ``ResponseFunctions`` and ``DataCleaner``: if ``n_to_reject`` was 3 or more, the
+      lowest frequencies were rejected if the highest ones were incoherent, and vice
+      versa
+- Maintenance
+    - Updated the documentation's example outputs and figures. The compliance example now
+      uses ``avoid_constant=None``, because its noise-free horizontal channels are
+      nearly constant
+
 ## 2.7.0
 
 **PSD levels are 3 dB lower than in all previous versions**, which were twice too

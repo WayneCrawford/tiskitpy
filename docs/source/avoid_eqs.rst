@@ -78,4 +78,11 @@ should:
 :py:meth:`SpectralDensity.from_stream` since it uses the z-score to add time
 spans to avoid)
 2) Set ``avoid_spans=avoided_spans``, ``remove_eqs=False`` and
-3) On ``DataCleaner`` or ``SpectralDensity``, set  ``z_threshold=None``
+3) On ``DataCleaner`` or ``SpectralDensity``, set  ``z_threshold=None`` and use the
+same ``window_s``, ``windowtype`` and ``overlap``
+
+If windows overlap, the samples of a window rejected by ``z_threshold`` can also be in
+a neighboring window that was kept. They are then not in ``avoided_spans``, and the rejected
+window could be used again.  To use exactly the same windows on another ``DataCleaner`` or
+``SpectralDensity``, set ``starttimes`` to the first object's ``starttimes`` instead of using
+``avoid_spans``, or set ``overlap=0`` on both.

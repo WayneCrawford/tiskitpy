@@ -47,7 +47,10 @@ data_synth, sources, inv_synth = noise_model.streams(
 
 # If I use the standard prol4pi (or kaiser4pi or dpss4) taper, high frequency
 # values are too high (because pressure drops faster than motion?)
-sd_synth = SpectralDensity.from_stream(data_synth, inv=inv_synth, windowtype='dpss1')
+# avoid_constant=None because the noise-free horizontal channels round to long
+# runs of the same integer, which would otherwise be avoided as filled gaps
+sd_synth = SpectralDensity.from_stream(data_synth, inv=inv_synth, windowtype='dpss1',
+                                       avoid_constant=None)
 
 # Theoretical compliance assuming c << vp, vs
 ncompl_theoretical = - vp**2 / (2 * rho * vs**2 * (vp**2 - vs**2))

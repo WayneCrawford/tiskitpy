@@ -28,6 +28,15 @@ np.seterr(all="ignore")
 WINDOW_TAPERS = ("hanning", "hamming", "blackman",
                  "prol1pi", "prol4pi", "dpss1", "dpss2",  "dpss4",
                  "kaiser1pi", "kaiser2pi", "kaiser4pi")
+# Default window overlap for each taper: the smallest multiple of 5% that gives
+# at least 90% of the independent information available using any overlap
+# (Welch, 1967), or the conventional 50% if that is slightly larger
+DEFAULT_OVERLAPS = {"hanning": 0.5, "hamming": 0.5, "blackman": 0.6,
+                    "bartlett": 0.5,
+                    "prol1pi": 0.35, "prol4pi": 0.65,
+                    "dpss1": 0.35, "dpss2": 0.5, "dpss4": 0.65,
+                    "kaiser1pi": 0.35, "kaiser2pi": 0.5, "kaiser4pi": 0.65}
+MAX_OVERLAP = 0.95
 
 
 class SpectralDensity:
@@ -43,7 +52,7 @@ class SpectralDensity:
     def __init__(self, freqs, seed_ids, chan_units, n_windows,
                  window_type, window_s, chan_clean_sequences=None,
                  ts_starttime=None, ts_endtime=None, starttimes=None,
-                 data=None, instrument_responses=None):
+                 data=None, instrument_responses=None, overlap=None):
         """
         Warning:
             This constructor is rarely used, use
@@ -72,7 +81,10 @@ class SpectralDensity:
             instrument_responses (:class:`np.ndarray`):
                 instrument response for each channel.
                 shape=(n_spects,n_freqs)
+            overlap (float or None): fraction of each window that overlaps the
+                next one, see :meth:`SpectralDensity.from_stream()`
         """
+        overlap = self._validate_overlap(overlap, window_type)
         n_f, n_ch = len(freqs), len(seed_ids)
         if data is None:
             data = np.zeros((n_ch, n_ch, n_f), dtype="complex")
@@ -103,6 +115,7 @@ class SpectralDensity:
             attrs={
                 "n_windows": n_windows,
                 "window_type": window_type,
+                "overlap": overlap,
                 "ts_starttime": ts_starttime,
                 "ts_endtime": ts_endtime,
                 "starttimes": starttimes,
@@ -123,7 +136,8 @@ class SpectralDensity:
         f = self.freqs
         s += f"\t{len(f)} frequencies, from {f[0]:.3g} to {f[-1]:.3g}Hz\n"
         s += f"\tn_windows={self.n_windows}\n"
-        s += f"\twindow_type={self.window_type}"
+        s += f"\twindow_type={self.window_type}\n"
+        s += f"\toverlap={self.overlap}"
         return s
 
     def __eq__(self, other):
@@ -173,6 +187,16 @@ class SpectralDensity:
         return self._ds.window_type
 
     @property
+    def overlap(self):
+        """
+        Fraction of each window that overlaps the next one
+
+        Returns:
+            (float): (None if the user provided the window start times)
+        """
+        return self._ds.overlap
+
+    @property
     def window_seconds(self):
         """
         length of each window, in seconds
@@ -213,9 +237,17 @@ class SpectralDensity:
         """
         time spans unused during processing
 
+        Each span goes from the first to the last unused sample, so that using
+        them as ``avoid_spans`` selects the same windows (if ``window_s`` and
+        ``overlap`` are also the same).  Exception: samples of a window rejected
+        by ``z_threshold`` are not "unused" if they are also in an
+        overlapping window that was kept. Use ``starttimes`` to select exactly
+        the same windows in this case
+
         Returns:
             (:class:`tiskitpy.TimeSpans`):
         """
+        dt = 1 / (2 * float(self.freqs[-1]))  # last freq is Nyquist
         # Establish data start and end times
         if self._ds.ts_starttime is not None:
             ts_start = self._ds.ts_starttime
@@ -223,13 +255,16 @@ class SpectralDensity:
             ts_start = self.starttimes[0]
             logger.info('no starttime information, using first used window')
         if self._ds.ts_endtime is not None:
-            ts_end = self._ds.ts_endtime
+            ts_end = self._ds.ts_endtime + dt
         else:
-            ts_start = self.starttimes[-1] + self.window_seconds
+            ts_end = self.starttimes[-1] + self.window_seconds
             logger.info('no endtime information, using end of last window')
 
-        # invert obj.used_times
-        return self.used_times.invert(ts_start, ts_end)
+        # Inverted spans end at the first used sample: step back to the last
+        # unused one.  Ignore "spans" that are just rounding errors
+        unused = self.used_spans.invert(ts_start, ts_end)
+        return time_spans_module.TimeSpans(
+            [[s, max(s, e - dt)] for s, e in unused.spans if e - s > dt/2])
 
     @property
     def n_windows(self):
@@ -241,17 +276,71 @@ class SpectralDensity:
         """
         return self._ds.n_windows
 
+    @property
+    def n_independent_windows(self):
+        """
+        The number of independent windows with the same statistical uncertainty
+
+        Overlapping windows share data, so they provide less information than the
+        same number of separate windows. Equals ``n_windows`` if there
+        is no overlap.  Used to calculate significance levels and uncertainties
+
+        Returns:
+            (float):
+        """
+        n = self.n_windows
+        if self.starttimes is not None:
+            starts = np.sort([x - self.starttimes[0] for x in self.starttimes])
+            starts = starts / self.window_seconds
+        else:  # Assume that there were no gaps
+            starts = np.arange(n) * (1 - self.overlap)
+        # Correlation between windows, as a function of their separation
+        # (Welch, 1967)
+        n_taper = 1024
+        taper = self._make_taper(n_taper, self.window_type)
+        corr = np.correlate(taper, taper, 'full')[n_taper-1:]
+        corr2 = np.append((corr/corr[0])**2, 0.)
+        separations = np.arange(n_taper + 1) / n_taper
+        total = float(n)
+        for k in range(1, len(starts)):
+            sep = starts[k:] - starts[:-k]
+            sep = sep[sep < 1 - 1e-6]
+            if len(sep) == 0:
+                break
+            total += 2 * np.sum(np.interp(sep, separations, corr2))
+        return n**2 / total if n > 0 else 0.
+
+    @staticmethod
+    def _validate_overlap(overlap, window_type):
+        """
+        Return the overlap to use
+
+        Args:
+            overlap (float or None): requested overlap
+            window_type (str): window taper type
+        Returns:
+            (float): requested overlap, or the window type's default if None
+        """
+        if overlap is None:
+            if window_type not in DEFAULT_OVERLAPS:
+                raise ValueError(f'Unknown taper type "{window_type}"')
+            return DEFAULT_OVERLAPS[window_type]
+        if not 0 <= overlap <= MAX_OVERLAP:
+            raise ValueError(f'{overlap=} is not between 0 and {MAX_OVERLAP}')
+        return float(overlap)
+
     @classmethod
     def from_stream(cls, stream, window_s=1000, windowtype="prol4pi",
                     inv=None, data_cleaner=None, starttimes=None,
                     time_spans=None, avoid_spans=None, remove_eqs=False,
                     z_threshold=3, quiet=False, ignore_gaps=None,
-                    avoid_constant=100):
+                    avoid_constant=100, overlap=None):
         """
         Calculate spectral density functions from the provided stream
 
-        Should add a window selection algorithm, for now just steps by
-        the window length
+        In each uninterrupted section of data, windows start at the first
+        sample and step by ``window length * (1 - overlap)`` until there is not
+        enough data left for another window.
 
         Windows never include data gaps: if any channel has a gap, that time
         is avoided on all channels.  The same is true for constant data (see
@@ -278,7 +367,8 @@ class SpectralDensity:
             time_spans (:class:`TimeSpans`): only use windows in the provided
                 time spans.  Incompatible with `starttimes`
             avoid_spans (:class:`TimeSpans`): Do NOT use data from the provided
-                time spans.  Incompatible with `starttimes`
+                time spans, including samples exactly at a span's start or end
+                time.  Incompatible with `starttimes`
             subtract_rf_suffix (str): suffix to add to channel names if rf
                 is subtracted
             remove_eqs (bool, str): Avoid time spans associated with
@@ -299,6 +389,11 @@ class SpectralDensity:
                 same value for at least this many samples in a row.  Increase
                 it, or set it to None to use constant data, if quiet or
                 low-frequency integer data have natural runs this long
+            overlap (float or None): fraction of each window that overlaps the
+                next one, from 0 (no overlap) to :py:data:`MAX_OVERLAP`.
+                If None, use the window type's value in
+                :py:data:`DEFAULT_OVERLAPS`.  Not used if you provide
+                `starttimes`
         """
         if quiet is True:
             change_level(logger, 'console', 'ERROR')
@@ -311,6 +406,9 @@ class SpectralDensity:
                                        or avoid_spans is not None
                                        or remove_eqs is not False):
             raise RuntimeError("Provided both starttimes and time spans")
+        if starttimes is not None and overlap is not None:
+            logger.warning('overlap is not used if you provide starttimes')
+        overlap = cls._validate_overlap(overlap, windowtype)
 
         # One (masked if there are gaps) trace per channel.  Makes a copy
         stream = tfunc.stream_merge_masked(stream)
@@ -350,9 +448,10 @@ class SpectralDensity:
             logger.warning(f'New window size={ws:d} pts')
         # One-sided PSD: the 2 accounts for the negative frequencies
         multfac = 2 / (ws * sr)  # Bendat&Piersol 1986 eqs 11.100 & 11.102
-        # window_starts = WindowSelect(stream, ws, windowtype)
+        # Step between windows, in samples
+        ss = max(1, round(ws * (1 - overlap)))
         # Use the same windows (in samples) for every channel
-        offsets = cls._window_offsets(stream[0].stats, ws, ws, starttimes,
+        offsets = cls._window_offsets(stream[0].stats, ws, ss, starttimes,
                                       time_spans)
         offsets = cls._reject_gappy_offsets(offsets, ws, is_gap,
                                             starttimes is not None)
@@ -380,7 +479,7 @@ class SpectralDensity:
                                          tagged_stream.__str__()))
             tr = tr_st[0]
             ft[id], f, sts = SpectralDensity._windowed_rfft(
-                tr, ws, ws, windowtype, offsets=offsets)
+                tr, ws, ss, windowtype, offsets=offsets)
             # Transform fft to physical units
             ft[id], resp, evalresp, ft_units = _correct_instrument_response(
                 ft[id], f, id, tr.stats, inv)
@@ -420,7 +519,10 @@ class SpectralDensity:
                   clean_seq_list,
                   ts_starttime=min([x.stats.starttime for x in stream]),
                   ts_endtime=max([x.stats.endtime for x in stream]),
-                  starttimes=sts)
+                  starttimes=sts,
+                  overlap=overlap)
+        if starttimes is not None:
+            obj._ds.attrs["overlap"] = None
         # Fill object with Cross-Spectral Density Functions
         for inp in ids:
             in_id = baseutils.CleanSequence.tiskitpy_id(
@@ -784,13 +886,17 @@ class SpectralDensity:
         """
         Get the coherence significance level
 
+        Compare to the values returned by :meth:`coherence`.
+        Accounts for window overlap, see :attr:`n_independent_windows`
+
         Args:
             prob (float): probability of an incoherent frequency
                 passing this value (between 0 and 1)
         Returns:
             (float):
         """
-        return tfunc.coherence_significance_level(self.n_windows, prob)
+        return tfunc.coherence_significance_level(
+            self.n_independent_windows, prob)
 
     @staticmethod
     def plots(sds,
@@ -1840,7 +1946,8 @@ class SpectralDensity:
             is_gap (:class:`numpy.ndarray`): True for each sample that is in a
                 gap on any channel
             time_spans (:class:`TimeSpans` or None): only use these spans
-            avoid (:class:`TimeSpans`): do not use these spans
+            avoid (:class:`TimeSpans`): do not use samples in these spans,
+                including at their start and end times
         Returns:
             (:class:`TimeSpans`): usable spans (last sample + 1 as end time),
                 or None if all of the data are usable
@@ -1848,15 +1955,15 @@ class SpectralDensity:
         if not np.any(is_gap) and time_spans is None and len(avoid) == 0:
             return None
         st, dt = stats.starttime, stats.delta
+        # Treat avoided samples exactly like gaps
+        is_bad = is_gap | avoid._contains_samples(stats)
         usable = time_spans_module.TimeSpans(
             [[st + i*dt, st + j*dt]
-             for i, j in time_spans_module._true_runs(~is_gap)])
+             for i, j in time_spans_module._true_runs(~is_bad)])
         if np.any(is_gap):
             logger.info('data have gaps or constant values: avoiding {:.2g}% '
                         'of the time range'
                         .format(100 * np.mean(is_gap)))
-        if len(avoid) > 0:
-            usable = usable & avoid.invert(st, st + stats.npts*dt)
         if time_spans is not None:
             usable = usable & time_spans
         return usable

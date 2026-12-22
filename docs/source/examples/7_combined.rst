@@ -22,7 +22,7 @@ Combining classes
     
 .. code-block:: console
 
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
 
 .. code-block:: python
 
@@ -33,9 +33,9 @@ Combining classes
 
 .. code-block:: console
 
-    [INFO] CleanRotator: angle, azimuth, var_red =  0.09,  212.3, 0.75
+    [INFO] CleanRotator: angle, azimuth, var_red =  0.10,  219.5, 0.72
 
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
 
 .. code-block:: python
 
@@ -45,15 +45,15 @@ Combining classes
     
 .. code-block:: console
 
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
     
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
 
 .. code-block:: python
 
@@ -67,8 +67,8 @@ Combining classes
 
     [INFO] Correcting traces in the frequency domain
     [INFO] Correcting traces in the frequency domain
-    [INFO] z_threshold=3, rejected 6% of windows (5/84)
-    [INFO] z_threshold=3, rejected 6% of windows (5/84)
+    [INFO] z_threshold=3, rejected 3% of windows (7/239)
+    [INFO] z_threshold=3, rejected 3% of windows (7/239)
 
 .. code-block:: python
 
@@ -77,7 +77,7 @@ Combining classes
 
 .. code-block:: console
 
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
 
 .. code-block:: python
 

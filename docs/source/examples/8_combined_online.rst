@@ -70,13 +70,13 @@ Combining classes, online data example
     [INFO] Took 0.5 seconds
     [INFO] New data has [86401, 86401, 86401, 86401] samples
      WARNING: FIR normalized: sum[coef]=9.767192E-01;     
-    [INFO] channel modified from Z5.BB650..HDH (100.0 sps) to Z5.BB650..LDH (1 sps)
+    [INFO] channel modified from Z5.BB650..HDH (100 sps) to Z5.BB650..LDH (1 sps)
      WARNING: FIR normalized: sum[coef]=9.767192E-01;     
-    [INFO] channel modified from Z5.BB650..HH1 (100.0 sps) to Z5.BB650..LH1 (1 sps)
+    [INFO] channel modified from Z5.BB650..HH1 (100 sps) to Z5.BB650..LH1 (1 sps)
      WARNING: FIR normalized: sum[coef]=9.767192E-01;     
-    [INFO] channel modified from Z5.BB650..HH2 (100.0 sps) to Z5.BB650..LH2 (1 sps)
+    [INFO] channel modified from Z5.BB650..HH2 (100 sps) to Z5.BB650..LH2 (1 sps)
      WARNING: FIR normalized: sum[coef]=9.767192E-01;     
-    [INFO] channel modified from Z5.BB650..HHZ (100.0 sps) to Z5.BB650..LHZ (1 sps)
+    [INFO] channel modified from Z5.BB650..HHZ (100 sps) to Z5.BB650..LHZ (1 sps)
 
 This one-day dataset has a few noisy windows that the default ``z_threshold=3``
 does not reject. They hide the effect of the cleaning between about 0.01 and
@@ -92,10 +92,7 @@ cleaner.
 
 .. code-block:: console
 
-    [INFO] Didn't find local EQ file '20140101-20140102_MM5.85_eqcat.qml', reading from USGS online catalog...
-    [INFO] Done
-    [INFO] writing catalog to "20140101-20140102_MM5.85_eqcat.qml"
-    [INFO] z_threshold=2, rejected 14% of windows (12/84)
+    [INFO] z_threshold=2, rejected 59% of windows (140/239)
 
 .. code-block:: python
 
@@ -106,8 +103,11 @@ cleaner.
 
 .. code-block:: console
 
+    [INFO] Didn't find local EQ file '.time_spans/20140101-20140102_MM5.85_eqcat.qml', reading from USGS online catalog...
+    [INFO] Done
+    [INFO] writing catalog to ".time_spans/20140101-20140102_MM5.85_eqcat.qml"
     [INFO] CleanRotator: angle, azimuth, var_red =  0.12,  241.5, 0.97
-    [INFO] z_threshold=2, rejected 14% of windows (12/84)
+    [INFO] z_threshold=2, rejected 11% of windows (26/239)
 
 .. code-block:: python
 
@@ -126,7 +126,7 @@ cleaner.
      .
      .
      .
-    [INFO] z_threshold=2, rejected 14% of windows (12/84)
+    [INFO] z_threshold=2, rejected 11% of windows (26/239)
 
 .. code-block:: python
 

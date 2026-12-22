@@ -21,6 +21,9 @@ Properties
 - ``seed_ids``: a list of the channel seed_ids
 - ``freqs``: the frequencies of the spectral density functions
 - ``n_windows``: the number of data windows used to calculate the spectra
+- ``n_independent_windows``: the equivalent number of independent windows, see
+  :ref:`window_overlap`
+- ``overlap``: fraction of each window that overlaps the next one
 - ``window_type``: The type of tapering window used when calculating the
   spectral densities
 - ``window_seconds``: Length of each window, in seconds
@@ -28,6 +31,33 @@ Properties
 - ``used_times``: time spans used to calculate spectra
 - ``avoided_spans``: Time spans avoided during PSD calculation
 - ``clean_sequences``: list of clean_sequence lists, for each channel
+
+.. _window_overlap:
+
+Window overlap
+-----------------------
+
+Tapers reduce the weight of the data near the edges of each window. Overlapping the windows
+recovers this information, which reduces the scatter of the spectra.  By default, the
+overlap depends on the window type:
+
+========================================== =========
+Window type                                 Overlap
+========================================== =========
+``prol1pi``, ``dpss1``, ``kaiser1pi``       35%
+``hanning``, ``hamming``, ``bartlett``      50%
+``dpss2``, ``kaiser2pi``                    50%
+``blackman``                                60%
+``prol4pi``, ``dpss4``, ``kaiser4pi``       65%
+========================================== =========
+
+These provide at least 90% of the information available using any overlap. Use the
+``overlap`` parameter of :meth:`SpectralDensity.from_stream <tiskitpy.SpectralDensity.from_stream>`
+to change the value, from 0 (no overlap) to 0.95.
+
+Overlapping windows share data, so they are not independent: ``n_independent_windows`` is the
+number of independent windows that would give the same uncertainty.  It is used for coherence
+significance levels and response function uncertainties.
 
 Spectral density levels
 -----------------------

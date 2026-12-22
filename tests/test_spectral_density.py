@@ -14,6 +14,8 @@ import numpy as np
 from obspy.core import Stream, Trace, UTCDateTime, read
 
 from tiskitpy import SpectralDensity, TimeSpans
+from tiskitpy.spectral_density.spectral_density import (
+    WINDOW_TAPERS, DEFAULT_OVERLAPS, MAX_OVERLAP)
 from make_test_stream import make_test_stream
 
 
@@ -27,7 +29,8 @@ class TestMethods(unittest.TestCase):
                      .resolve().parent)
         self.test_path = self.path / "data" / "spectral_density"
         self.stream, self.sineparms = make_test_stream()
-        self.sd = SpectralDensity.from_stream(self.stream, window_s=100.0)
+        self.sd = SpectralDensity.from_stream(self.stream, window_s=100.0,
+                                              overlap=0)
         stream2 = self.stream.copy()
         trace = stream2.select(channel='*3')[0]
         trace.stats['clean_sequence'] = ['ROT']
@@ -43,7 +46,8 @@ class TestMethods(unittest.TestCase):
             "\tchannel_units=['Counts', 'Counts', 'Counts', 'Counts']\n"
             "\t8192 frequencies, from 0.0061 to 50Hz\n"
             "\tn_windows=6\n"
-            "\twindow_type=prol4pi",
+            "\twindow_type=prol4pi\n"
+            "\toverlap=0.0",
         )
 
     def test_ids(self):
@@ -74,6 +78,93 @@ class TestMethods(unittest.TestCase):
         self.assertEqual(len(sts), 6)
         self.assertEqual(sts[1] - sts[0], 16384 / 100.0)
         self.assertEqual(self.sd.n_windows, 6)
+        self.assertEqual(self.sd.overlap, 0)
+        self.assertAlmostEqual(self.sd.n_independent_windows, 6)
+
+    def test_overlap(self):
+        """Test the overlap parameter"""
+        self.assertEqual(set(DEFAULT_OVERLAPS), set(WINDOW_TAPERS) | {'bartlett'})
+        ws, n = 64, 1000
+        st = UTCDateTime(2020, 1, 1)
+        stream = Stream([Trace(np.random.default_rng(0).normal(0, 1, n),
+                               {'channel': 'BHZ', 'starttime': st})])
+
+        def calc(**kwargs):
+            return SpectralDensity.from_stream(stream, window_s=ws,
+                                               z_threshold=None, **kwargs)
+        # Defaults and specified values
+        for taper, default in DEFAULT_OVERLAPS.items():
+            for overlap in (None, 0, 0.3, MAX_OVERLAP):
+                with self.subTest(taper=taper, overlap=overlap):
+                    sd = calc(windowtype=taper, overlap=overlap)
+                    expected = default if overlap is None else overlap
+                    self.assertEqual(sd.overlap, expected)
+                    ss = round(ws*(1-expected))
+                    self.assertEqual(sd.n_windows, (n-ws)//ss + 1)
+                    self.assertEqual([x-st for x in sd.starttimes],
+                                     [i*ss for i in range(sd.n_windows)])
+                    if overlap == 0:
+                        self.assertAlmostEqual(sd.n_independent_windows,
+                                               sd.n_windows)
+                    else:
+                        self.assertLess(sd.n_independent_windows, sd.n_windows)
+                        self.assertGreater(sd.n_independent_windows, n//ws)
+        for overlap in (-0.1, 0.96, 1, np.nan):
+            with self.assertRaises(ValueError):
+                calc(overlap=overlap)
+        # Not used if starttimes are provided
+        starts = [st, st+100, st+132]
+        sd = calc(starttimes=starts, windowtype='hanning')
+        self.assertEqual(sd.starttimes, starts)
+        self.assertIsNone(sd.overlap)
+        # 50% overlapped hanning windows have a correlation of 1/6
+        self.assertAlmostEqual(sd.n_independent_windows, 9/(3 + 2/36),
+                               places=2)
+        # Constructor
+        args = (np.array([0.1, 0.5]), ['XX.STA.00.BHZ'], ['m'], 10)
+        kwargs = {'chan_clean_sequences': [[]]}
+        sd = SpectralDensity(*args, 'hanning', 10., **kwargs)
+        self.assertEqual(sd.overlap, 0.5)
+        self.assertAlmostEqual(sd.n_independent_windows, 100/(10 + 18/36),
+                               places=2)
+        sd = SpectralDensity(*args, 'hanning', 10., overlap=0, **kwargs)
+        self.assertAlmostEqual(sd.n_independent_windows, 10)
+        with self.assertRaises(ValueError):
+            SpectralDensity(*args, 'hanning', 10., overlap=1, **kwargs)
+
+    def test_coh_signif(self):
+        """The expected fraction of incoherent data exceeds coh_signif()"""
+        rng = np.random.default_rng(0)
+        for taper, overlap in (('hanning', 0), ('prol1pi', None),
+                               ('prol4pi', None), ('prol4pi', 0.9)):
+            sds = [SpectralDensity.from_stream(
+                Stream([Trace(rng.normal(0, 1, 5120), {'channel': x})
+                        for x in ('BHZ', 'BDH')]),
+                window_s=256, windowtype=taper, overlap=overlap,
+                z_threshold=None) for _ in range(40)]
+            for prob in (0.5, 0.95):
+                with self.subTest(taper=taper, overlap=overlap, prob=prob):
+                    above = np.mean([sd.coherence('*Z', '*H')[8:-8]
+                                     > sd.coh_signif(prob) for sd in sds])
+                    self.assertAlmostEqual(above/(1-prob), 1, delta=0.25)
+
+    def test_independent_windows(self):
+        """n_independent_windows predicts the scatter of the PSD"""
+        rng = np.random.default_rng(0)
+        for taper in ('hanning', 'prol1pi', 'prol4pi'):
+            for overlap in (0, None, 0.9):
+                with self.subTest(taper=taper, overlap=overlap):
+                    psds = []
+                    for _ in range(60):
+                        sd = SpectralDensity.from_stream(
+                            Stream([Trace(rng.normal(0, 1, 5120),
+                                          {'channel': 'BHZ'})]),
+                            window_s=256, windowtype=taper, overlap=overlap,
+                            z_threshold=None)
+                        psds.append(np.real(sd.autospect('*Z'))[8:-8])
+                    n = 1/np.mean(np.var(psds, 0, ddof=1)/np.mean(psds, 0)**2)
+                    self.assertAlmostEqual(n/sd.n_independent_windows, 1,
+                                           delta=0.12)
 
     def test_autospect(self):
         """Test autospect retrieval function"""
@@ -455,7 +546,7 @@ class TestGaps(unittest.TestCase):
                 stream = self._stream(gaps, (), sampling_rate=sr)
                 avail = 2*len(gaps) - 2
                 sd = SpectralDensity.from_stream(stream, window_s=1024/sr,
-                                                 z_threshold=None)
+                                                 z_threshold=None, overlap=0)
                 starts = {round((x-self.START)*sr) for x in sd.starttimes}
                 self.assertEqual(self._n_touching(sd, gaps, sr), 0)
                 for _, j in gaps:
@@ -511,6 +602,107 @@ class TestGaps(unittest.TestCase):
         stream[1].data = np.zeros(len(stream[1]))
         with self.assertRaisesRegex(ValueError, 'XX.STA.00.BDH'):
             SpectralDensity.from_stream(stream)
+
+    def _expected_starts(self, bad, ws, ss):
+        """First sample of each window, counting one sample at a time"""
+        starts, n_good = [], 0
+        for i, is_bad in enumerate(bad):
+            n_good = 0 if is_bad else n_good + 1
+            if n_good >= ws and (n_good - ws) % ss == 0:
+                starts.append(i - ws + 1)
+        return starts
+
+    def test_avoid_spans_same_as_gaps(self):
+        """Gaps, avoid_spans and a mixture give identical results"""
+        st, n, ws = self.START, 3000, 64
+        # Includes one-sample, overlapping and edge gaps, and a segment that is
+        # one sample too short
+        gaps = [(0, 10), (300, 301), (500, 620), (600, 650),
+                (650+ws-1, 720), (720+2*ws, 860), (2990, 3000)]
+        bad = np.zeros(n, bool)
+        for i, j in gaps:
+            bad[i:j] = True
+        for sr, overlap, ss in ((1., 0, 64), (30., 0, 64), (100., 0, 64),
+                                (0.1, None, 22), (30., None, 22),
+                                (62.5, 0.5, 32), (100., 0.95, 3)):
+            expected = self._expected_starts(bad, ws, ss)
+
+            def stream(z_gaps=(), p_gaps=()):
+                return Stream([self._trace(d[:n], c, g, sr) for d, c, g in
+                               ((self.Z, 'BHZ', z_gaps),
+                                (self.P, 'BDH', p_gaps))])
+
+            def spans(gaps, shift=0.):
+                return TimeSpans([[st+(i-shift)/sr, st+(j-1+shift)/sr]
+                                  for i, j in gaps])
+
+            def calc(stream, avoid=None):
+                return SpectralDensity.from_stream(
+                    stream, window_s=ws/sr, z_threshold=None,
+                    avoid_spans=avoid, overlap=overlap)
+            ref = calc(stream(gaps, gaps))
+            mixed = stream(gaps[:2], gaps[2:4])
+            # Spans can go beyond the data, and are not modified
+            beyond = spans(gaps[:-1] + [(2990, 9000), (-500, 10)])
+            beyond_spans = beyond.spans
+            for name, sd in {
+                    'gaps': ref,
+                    'avoid_spans': calc(stream(), spans(gaps)),
+                    'between samples': calc(stream(), spans(gaps, 0.4)),
+                    'from_gaps': calc(stream(), TimeSpans.from_gaps(
+                        stream(gaps[:4], gaps[4:]))),
+                    'cutout': calc(spans(gaps).cutout(stream())),
+                    'mixed': calc(mixed, spans(gaps[4:])),
+                    'mixed, split': calc(mixed.split(), spans(gaps[4:])),
+                    'beyond data': calc(stream(), beyond),
+                    'avoided_spans': calc(stream(), ref.avoided_spans)
+                    }.items():
+                with self.subTest(sampling_rate=sr, overlap=overlap,
+                                  name=name):
+                    self.assertEqual([round((x-st)*sr) for x in sd.starttimes],
+                                     expected)
+                    np.testing.assert_array_equal(
+                        sd.crossspect('*Z', '*H'), ref.crossspect('*Z', '*H'))
+            self.assertEqual(beyond.spans, beyond_spans)
+
+    def test_avoided_spans_reuse(self):
+        """avoided_spans give the same windows, even if samples are offset"""
+        rng = np.random.default_rng(2)
+        for sr in (1., 30., 100.):
+            stream = self._stream(self.GAPS, self.OTHER_GAPS, sampling_rate=sr)
+            starts = sorted(rng.choice(190, 60, replace=False))
+            sd = SpectralDensity.from_stream(  # isolated windows
+                self._stream(sampling_rate=sr), window_s=1024/sr,
+                starttimes=[self.START + int(x)*1024/sr for x in starts])
+            sd_gaps = SpectralDensity.from_stream(stream, window_s=1024/sr,
+                                                  z_threshold=None)
+            sd_reject = SpectralDensity.from_stream(
+                stream, window_s=1024/sr, z_threshold=1.5, overlap=0)
+            # The isolated windows do not overlap
+            for x, overlap in ((sd, 0), (sd_gaps, 0.65), (sd_reject, 0)):
+                for offset in (0, 0.3, -0.3):
+                    with self.subTest(sampling_rate=sr, offset=offset):
+                        other = self._stream(sampling_rate=sr)
+                        for tr in other:
+                            tr.stats.starttime += offset/sr
+                        new = SpectralDensity.from_stream(
+                            other, window_s=1024/sr, z_threshold=None,
+                            avoid_spans=x.avoided_spans, overlap=overlap)
+                        self.assertEqual(new.n_windows, x.n_windows)
+                        for a, b in zip(new.starttimes, x.starttimes):
+                            self.assertLess(abs(a-b)*sr, 1)
+
+    def test_starttimes_reuse(self):
+        """starttimes reproduce overlapping windows left by z_threshold"""
+        stream = self._stream(self.GAPS)
+        sd = SpectralDensity.from_stream(stream, z_threshold=1.5)
+        self.assertLess(sd.n_windows, SpectralDensity.from_stream(
+            stream, z_threshold=None).n_windows)
+        new = SpectralDensity.from_stream(stream, starttimes=sd.starttimes)
+        self.assertEqual(new.starttimes, sd.starttimes)
+        np.testing.assert_array_equal(new.crossspect('*Z', '*H'),
+                                      sd.crossspect('*Z', '*H'))
+        self.assertEqual(new.n_independent_windows, sd.n_independent_windows)
 
     def test_all_gap(self):
         with self.assertRaises(ValueError):

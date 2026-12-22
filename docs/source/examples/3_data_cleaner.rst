@@ -8,7 +8,7 @@ DataCleaner example code
 
     from obspy.core.stream import read
     from obspy.core.inventory import read_inventory
-    from tiskitpy import DataCleaner, SpectralDensity
+    from tiskitpy import DataCleaner, SpectralDensity, CleanedStream
 
     # Read data and inventory
     stream = read('data/XS.S11D.LH.2016.12.11.mseed', 'MSEED')
@@ -19,10 +19,10 @@ DataCleaner example code
 
 .. code-block:: none
 
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
-    [INFO] z_threshold=3, rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
 
 .. code-block:: python
 
@@ -74,7 +74,7 @@ DataCleaner example code
 
 .. code-block:: none
 
-    [INFO] z_threshold=3, rejected 5% of windows (4/84)
+    [INFO] z_threshold=3, rejected 4% of windows (9/239)
 
 .. image:: images/3_DataCleaner_sd_overlay.png
    :width: 564

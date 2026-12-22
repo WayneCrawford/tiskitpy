@@ -23,7 +23,10 @@ What each class does
 - :py:meth:`SpectralDensity.from_stream` skips every time at which
   *any* channel has a gap, because all channels must use the same data windows.
   This can be combined with ``avoid_spans``, ``time_spans`` and ``remove_eqs``
-  (see :ref:`avoid_eqs`).  If you provide ``starttimes``,
+  (see :ref:`avoid_eqs`): samples in ``avoid_spans``, including those exactly at a
+  span's start or end time, are treated like gaps.  Windows start at the first
+  sample of each uninterrupted section, overlap (see :ref:`window_overlap`), and sections shorter than a window are
+  not used.  If you provide ``starttimes``,
   windows that include a gap are dropped and a warning is given.
 - :py:class:`CleanRotator` ignores the gaps when calculating the
   angles.

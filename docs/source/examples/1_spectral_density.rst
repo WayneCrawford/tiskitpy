@@ -19,7 +19,7 @@ SpectralDensity example code
 
 .. code-block:: none
 
-    [INFO] z_threshold=3 rejected 4% of windows (3/84)
+    [INFO] z_threshold=3, rejected 4% of windows (10/239)
 
 .. code-block:: python
 
@@ -28,11 +28,12 @@ SpectralDensity example code
 .. code-block:: none
 
     SpectralDensity object:
-        channel_names=['XS.S11D..LDH', 'XS.S11D..LH1', 'XS.S11D..LH2', 'XS.S11D..LHZ']
+        ids=['XS.S11D..LDH', 'XS.S11D..LH1', 'XS.S11D..LH2', 'XS.S11D..LHZ']
         channel_units=['Pa', 'm/s^2', 'm/s^2', 'm/s^2']
         512 frequencies, from 0.000977 to 0.5Hz
-        n_windows=81
-        window_type=prol1pi
+        n_windows=229
+        window_type=prol4pi
+        overlap=0.65
 
 .. code-block:: python
 

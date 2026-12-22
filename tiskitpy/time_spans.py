@@ -340,6 +340,31 @@ class TimeSpans:
         )
         return int(start_addr), int(end_addr)
 
+    def _contains_samples(self, trace_stats):
+        """
+        Return which of a trace's samples are in the time spans
+
+        A sample is in a span if start_time <= sample time <= end_time.
+        The TimeSpans object is not modified, and its spans can extend beyond
+        the trace.
+
+        Unlike :meth:`cutout`, does not include the nearest sample outside of
+        the span if a start or end time is between samples.
+
+        Args:
+            trace_stats (:class:`obspy.core.trace.Stats`): Trace statistics
+        Returns:
+            (:class:`numpy.ndarray`): True for each sample in a span
+        """
+        st, sr = trace_stats.starttime, trace_stats.sampling_rate
+        tolerance = 1e-3  # in samples, for rounding errors
+        inside = np.zeros(trace_stats.npts, dtype=bool)
+        for s, e in zip(self.start_times, self.end_times):
+            first = int(np.ceil((s - st) * sr - tolerance))
+            last = int(np.floor((e - st) * sr + tolerance))
+            inside[max(first, 0): max(last + 1, 0)] = True
+        return inside
+
     def _validate(self):
         """
         Raises error if there is a problem, returns false if not organized

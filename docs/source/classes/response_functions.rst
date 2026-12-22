@@ -21,6 +21,7 @@ Properties
 - ``noise_channels``: Noise channels for each xf
 - ``input_clean_sequence``: Clean sequence text
 - ``n_windows``: Number of time series data windows used
+- ``n_independent_windows``: Equivalent number of independent windows, see :ref:`window_overlap`
 
 Methods
 ---------------------
