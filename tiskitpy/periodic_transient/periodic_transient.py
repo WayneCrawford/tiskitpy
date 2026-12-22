@@ -84,6 +84,7 @@ class PeriodicTransient:
         self.transient_model = None
         self.dirac_comb = None
         self.n_transients_used = 0
+        self._calc_stats = None  # stats of the trace used by calc_transient()
         # These should probably just be dependent parameters based on
         # self.transient_model
         self.tm = None
@@ -129,7 +130,7 @@ class PeriodicTransient:
         self._ask_period_or_time(cliptrace, eq_spans, slice_starttime, False)
         print(f'transient starttime set to {self.transient_starttime}')
 
-    def calc_transient(self, trace, eq_spans=True, match=True, plots=False):
+    def calc_transient(self, trace, eq_spans=True, match=None, plots=False):
         """
         Calculate transient for a given trace and transient parameters
 
@@ -138,8 +139,13 @@ class PeriodicTransient:
             eq_spans (:class:`TimeSpans` or bool): 
                 if TimeSpans: times spans in which to zero data
                 if True: use TimeSpans.from_eqs()
+            match: DEPRECATED, has no effect. Use the `match` parameter of
+                :meth:`remove_transient`
             plots (bool): plot results
         """
+        if match is not None:
+            logger.warning('calc_transient(): match is deprecated and has no '
+                           'effect, use it in remove_transient()')
         if eq_spans is True:
             eq_spans = TimeSpans.from_eqs(trace)
         elif eq_spans is False:
@@ -164,6 +170,7 @@ class PeriodicTransient:
         self.n_transients_used = nG
         # print(f"calc_transient(): {cbuff=}")
         self.comb_buffer = cbuff
+        self._calc_stats = trace.stats.copy()
 
     def _filtered_trace(self, tr, zerophase=True):
         filt_trace = tr.copy()
@@ -180,14 +187,21 @@ class PeriodicTransient:
         Remove transient from trace
 
         Args:
-            trace(:class:`obspy.Trace`): input data
+            trace(:class:`obspy.Trace`): input data.  Must have the same
+                start time, sampling rate and number of samples as the trace
+                used in :meth:`calc_transient`, which determined when each
+                transient occurs
             match (bool): match each transient individually.  This is useful
                 if the transient dominates the trace, not if the transient is
                 subtle.
         Returns:
             (:class:`obspy.Trace`): output data
+        Raises:
+            ValueError: if the trace does not match the one used in
+                :meth:`calc_transient`
         """
         assert self.transient_model is not None
+        self._validate_trace(trace)
 
         slice_starttime = self._calc_slice_starttime(trace)
         out, synth = comb_remove(trace, self._filtered_trace(trace),
@@ -200,6 +214,26 @@ class PeriodicTransient:
             # Revert output channel name
             out.stats.channel=trace.stats.channel
         return out
+
+    def _validate_trace(self, trace):
+        """
+        Raise ValueError if trace timing is not that used by calc_transient()
+        """
+        new, old = trace.stats, self._calc_stats
+        diffs = []
+        if abs(new.starttime - old.starttime) > 0.5 * old.delta:
+            diffs.append(f'starttime ({new.starttime} != {old.starttime})')
+        if not np.isclose(new.sampling_rate, old.sampling_rate,
+                          rtol=1e-6, atol=0):
+            diffs.append('sampling_rate '
+                         f'({new.sampling_rate:g} != {old.sampling_rate:g})')
+        if not new.npts == old.npts:
+            diffs.append(f'npts ({new.npts} != {old.npts})')
+        if diffs:
+            raise ValueError(
+                f'Cannot remove transient "{self.name}": trace does not match '
+                f'the one used in calc_transient(): {", ".join(diffs)}. '
+                'Run calc_transient() on this trace first')
 
     def _ask_clips(self, trace, eq_spans, slice_starttime):
         """

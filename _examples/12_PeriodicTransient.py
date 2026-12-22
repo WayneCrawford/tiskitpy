@@ -1,4 +1,4 @@
-from tiskitpy.rptransient import PeriodicTransient
+from tiskitpy import PeriodicTransient
 from obspy.core.stream import read
 
 

@@ -21,6 +21,15 @@ class CleanedStream(Stream):
         return inp.__str__(**kwargs)
 
     def plot(self, **kwargs):
+        """
+        Plot the waveforms, labeled with each channel's tiskitpy_id
+
+        Same as :meth:`obspy.core.stream.Stream.plot`, except that the location
+        codes show how each channel was cleaned
+
+        Args:
+            **kwargs: arguments for :meth:`obspy.core.stream.Stream.plot`
+        """
         inp = Stream(baseutils.CleanSequence.seedid_tag(self))
         return inp.plot(**kwargs)
 

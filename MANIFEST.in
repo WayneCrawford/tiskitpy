@@ -1,3 +1,4 @@
 # graft lcheapo/_examples
 # include ToDo.rst
 recursive-include tiskitpy/decimate/sac_fir *
+recursive-include tiskitpy/fir_conv/conv_coeffs *.json

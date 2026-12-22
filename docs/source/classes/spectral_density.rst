@@ -32,6 +32,21 @@ Properties
 - ``avoided_spans``: Time spans avoided during PSD calculation
 - ``clean_sequences``: list of clean_sequence lists, for each channel
 
+.. _window_length:
+
+Window length
+-----------------------
+
+By default, ``window_s`` is increased until each window has a power of two samples: at 100
+samples per second, ``window_s=50`` gives 81.92-second windows.  If the data are too short for this, the window
+is the longest power of two that fits.  ``window_seconds`` is the length used.
+
+Set ``power_of_two=False`` in :meth:`SpectralDensity.from_stream <tiskitpy.SpectralDensity.from_stream>`
+or :class:`DataCleaner <tiskitpy.DataCleaner>` to use the even number of samples closest to ``window_s``
+instead.  This lets you choose the frequencies, which are multiples of ``1/window_seconds``.  The
+calculation is as fast as for a power of two if the number of samples only has small prime
+factors (such as 5000 = 2\ :sup:`3` x 5\ :sup:`4`), but slower if it has a large one.
+
 .. _window_overlap:
 
 Window overlap

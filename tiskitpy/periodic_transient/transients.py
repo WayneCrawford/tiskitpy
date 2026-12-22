@@ -73,10 +73,14 @@ class Transients():
             match (bool): individually match transients to data?
             plot (bool): make information plots
             prep_filter (bool): apply Wieland prep filter before processing?
+        Raises:
+            RuntimeError: if any transient has not been calculated
         """
-        if self.transients[0].transient_model is None:
-            print(f'{self.transient_model=}, did you run calc_transients?')
-            return None
+        missing = [x.name for x in self.transients
+                   if x.transient_model is None]
+        if missing:
+            raise RuntimeError(f'No model for transient(s) {missing}: '
+                               'run calc_transients() first')
         if prep_filter:
             out = prep_filt(trace)
         else:

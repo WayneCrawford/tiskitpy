@@ -281,10 +281,13 @@ class DataCleaner:
         Args:
             in_trace (:class:`obspy.core.trace.Trace`): input (noise) trace
             out_trace (:class:`obspy.core.trace.Trace`): trace to correct
-            f (:class:`numpy.ndarray`): frequencies
+            f (:class:`numpy.ndarray`): frequencies, evenly spaced from the
+                first non-zero frequency to the Nyquist frequency
             rf (:class:`numpy.ndarray`): out_trace/in_trace frequency response function
         """
-        if not 2 * f[-1] == in_trace.stats.sampling_rate:
+        # Not an exact comparison, because f can have rounding errors
+        if not np.isclose(2 * f[-1], in_trace.stats.sampling_rate,
+                          rtol=1e-9, atol=0):
             raise ValueError(
                 "different rf ({}) & trace ({}) sample rates".format(
                     2 * f[-1], in_trace.stats.sampling_rate
@@ -292,9 +295,14 @@ class DataCleaner:
             )
         # Time domain transform of frequency response function
         # Why don't we need to use the complex conjugate of rf?
-        irf = np.fft.ifftshift(np.fft.irfft(rf))
+        # rf has no zero-frequency value: use the lowest frequency's, as
+        # _correct_trace_freq() does
+        irf = np.fft.fftshift(np.fft.irfft(np.concatenate((rf[:1], rf))))
+        i_zero = len(irf) // 2  # index of zero lag
         out_trace_corr = out_trace.copy()
-        corr_data = np.convolve(in_trace.data.copy(), irf, mode="same")
+        # Don't use mode="same": it is one sample off if len(irf) is even
+        npts = in_trace.stats.npts
+        corr_data = np.convolve(in_trace.data, irf)[i_zero: i_zero + npts]
         out_trace_corr.data -= signal.detrend(corr_data)
         return out_trace_corr
 

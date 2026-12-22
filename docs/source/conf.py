@@ -23,7 +23,7 @@ copyright = '2022, IPGP'
 author = 'Wayne Crawford' 
 
 # The full version, including alpha/beta/rc tags
-release = '2.7.1'
+release = '2.8.0'
 
 
 # -- General configuration ---------------------------------------------------

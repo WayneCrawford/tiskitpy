@@ -4,7 +4,7 @@ from matplotlib import pyplot as plt
 from tiskitpy import FIRConverter
 from obspy.core import read, UTCDateTime, Trace, Stream
 
-converter = FIRConverter.from_conv_file('../conv_coeffs/lc2000_fir3_250.conv.json')
+converter = FIRConverter.from_builtin('lc2000_fir3_0')
 
 n_data=140
 i_impulse=n_data/2

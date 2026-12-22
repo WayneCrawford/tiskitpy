@@ -125,6 +125,32 @@ class TestMethods(unittest.TestCase):
                                  dc['clean_seqs'])
                 self.assertEqual(sdf_cleaned.ids, dc['out_ids'])
 
+    def test_apply_values(self):
+        """Coherent noise is removed, in the time and frequency domains"""
+        npts, sr = 20000, 62.5
+        rng = np.random.default_rng(0)
+        noise, signal = rng.normal(0, 1, npts), rng.normal(0, 0.1, npts)
+        # Noise arrives at different times on the vertical channel
+        for lags in ([1., .6, .4], [0., 0., 1.]):
+            z = signal + np.convolve(noise, lags)[:npts]
+            stream = Stream([
+                Trace(x.copy(), dict(sampling_rate=sr, network='XX',
+                                     station='STA', channel=c))
+                for x, c in ((noise, 'BDH'), (z, 'BHZ'))])
+            for power_of_two in (True, False):
+                cleaner = DataCleaner(stream, ['*H'], window_s=1000/sr,
+                                      power_of_two=power_of_two)
+                for itd in (False, True):
+                    with self.subTest(lags=lags, power_of_two=power_of_two,
+                                      in_time_domain=itd):
+                        cleaned = cleaner.apply(stream, in_time_domain=itd)
+                        self.assertEqual(
+                            cleaned.select(channel='*Z')[0].stats.npts, npts)
+                        error = cleaned.select(channel='*Z')[0].data - signal
+                        self.assertLess(np.std(error[1000:-1000]), 0.03)
+                        self.assertLess(np.std(error), 0.05)
+
+
 START = UTCDateTime(2020, 1, 1)
 
 

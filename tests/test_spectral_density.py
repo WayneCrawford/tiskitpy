@@ -279,6 +279,42 @@ class TestMethods(unittest.TestCase):
                     area = np.sum(np.abs(sd.autospect('*Z'))) * sd.freqs[0]
                     self.assertAlmostEqual(area / np.var(data), 1, delta=0.03)
 
+    def test_power_of_two(self):
+        """Test the number of samples in each window"""
+        npts = 20000
+        rng = np.random.default_rng(0)
+        for sr in (0.1, 62.5, 100.):
+            data = (rng.normal(0, 0.01, npts)
+                    + np.sin(2 * np.pi * 0.1 * np.arange(npts)))
+            stream = Stream([Trace(data, dict(sampling_rate=sr,
+                                              channel='BHZ'))])
+            for pts, kwargs, expected in (
+                    (5000, {}, 8192),
+                    (5000, {'power_of_two': True}, 8192),
+                    (5000, {'power_of_two': False}, 5000),
+                    (4999.2, {'power_of_two': False}, 5000),
+                    (4998, {'power_of_two': False}, 4998),   # 2*3*7^2*17
+                    (9998, {'power_of_two': False}, 9998),   # 2*4999
+                    (8192, {'power_of_two': False}, 8192)):
+                with self.subTest(sr=sr, pts=pts, kwargs=kwargs):
+                    sd = SpectralDensity.from_stream(
+                        stream, window_s=pts/sr, z_threshold=None, **kwargs)
+                    self.assertAlmostEqual(sd.window_seconds * sr, expected)
+                    self.assertEqual(len(sd.freqs), expected / 2)
+                    self.assertAlmostEqual(sd.freqs[-1], sr / 2)
+                    psd = np.abs(sd.autospect('*Z'))
+                    self.assertAlmostEqual(
+                        np.sum(psd) * sd.freqs[0] / np.var(data), 1,
+                        delta=0.03)
+                    self.assertLessEqual(
+                        abs(sd.freqs[np.argmax(psd)] - 0.1 * sr),
+                        sd.freqs[0] / 2 * 1.001)
+        # Window as long as the data, with an odd number of samples
+        stream[0].data = stream[0].data[:4999]
+        sd = SpectralDensity.from_stream(stream, window_s=4999/sr,
+                                         power_of_two=False)
+        self.assertAlmostEqual(sd.window_seconds * sr, 4998)
+
     def test_sliding_window(self):
         """Test the _sliding_window() function"""
         logging.disable()

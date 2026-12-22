@@ -1,3 +1,32 @@
+## 2.8.0
+
+- New features
+    - ``power_of_two`` parameter for ``SpectralDensity.from_stream()`` (and therefore
+      ``DataCleaner()``).  If False, the window length is the even number of samples
+      closest to ``window_s``, instead of being increased to a power of two.  The
+      default (True) gives the same windows as before
+- BUGFIXES that could change results
+    - ``DataCleaner.apply()`` with ``in_time_domain=True`` subtracted the coherent noise
+      one sample late, so most high-frequency noise was not removed.  The default
+      (frequency domain) was not affected
+- Other bugfixes
+    - The installed package did not include the built-in FIR conversion coefficients, so
+      ``FIRConverter.from_builtin()`` and ``FIR_convert_SDS`` could not find any
+    - ``Transients.remove_transients()`` gives a clear error (``RuntimeError``) if you did not
+      run ``calc_transients()`` first
+    - ``PeriodicTransient.calc_transient()``: ``match`` never had any effect. It is now
+      deprecated and logs a warning.  Use ``match`` in ``remove_transient()``
+    - ``PeriodicTransient.remove_transient()`` raises a ``ValueError`` if the trace's start time,
+      sampling rate or length is not the same as in ``calc_transient()``.  Before,
+      it could subtract the transients at the wrong times
+- Maintenance
+    - ``tests/longtest_cleaning.py`` works again, with new reference values and a
+      new case: cleaned spectra without rotation
+    - Fixed the ``12_PeriodicTransient.py`` and ``example_impulse.py`` examples, which
+      used a module and a file that no longer exist
+    - Updated the ``periodic_transient`` README
+    - Fixed a documentation build error (``CleanedStream.plot()`` docstring)
+
 ## 2.7.1
 
 - **Changes that could affect existing scripts**

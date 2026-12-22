@@ -334,7 +334,7 @@ class SpectralDensity:
                     inv=None, data_cleaner=None, starttimes=None,
                     time_spans=None, avoid_spans=None, remove_eqs=False,
                     z_threshold=3, quiet=False, ignore_gaps=None,
-                    avoid_constant=100, overlap=None):
+                    avoid_constant=100, overlap=None, power_of_two=True):
         """
         Calculate spectral density functions from the provided stream
 
@@ -352,7 +352,9 @@ class SpectralDensity:
         Args:
             stream (:class:`obspy.core.stream.Stream`): data.  Gaps can be
                 masked samples or breaks between traces of the same channel
-            window_s (float): desired window length in seconds
+            window_s (float): desired window length in seconds.  The length
+                used depends on `power_of_two`, and is saved in
+                :attr:`window_seconds`
             windowtype (str): window taper type.  Must be in
                 :py:data:`WINDOW_TAPERS`
             inv (:class:`obspy.core.inventory.Inventory`): inventory containing
@@ -394,6 +396,13 @@ class SpectralDensity:
                 If None, use the window type's value in
                 :py:data:`DEFAULT_OVERLAPS`.  Not used if you provide
                 `starttimes`
+            power_of_two (bool): how to choose the number of samples in each
+                window:
+
+                - If True, the first power of two that is at least `window_s`
+                  long, or the longest one that fits in the data.
+                - If False, the even number closest to `window_s`.  Slower if
+                  this number has a large prime factor.
         """
         if quiet is True:
             change_level(logger, 'console', 'ERROR')
@@ -438,7 +447,12 @@ class SpectralDensity:
             raise ValueError(
                 'Requested window size > data length ({:g} > {:g} s)'
                 .format(window_s, stream[0].stats.npts/sr))
-        ws = int(_npow2(window_s * sr))
+        if power_of_two:
+            ws = int(_npow2(window_s * sr))
+        else:
+            ws = _nearest_even(window_s * sr)
+            if ws > stream[0].stats.npts:  # rounded up past the data end
+                ws -= 2
         if (ws > stream[0].stats.npts):
             logger.warning(f'window pts > data pts ({ws:d} > '
                            f'{stream[0].stats.npts:d} pts), reducing ...')
@@ -1801,8 +1815,7 @@ class SpectralDensity:
             trace, ws, ss, win_taper, starttimes, time_spans, offsets)
         sr = trace.stats.sampling_rate
         # Fourier transform
-        n2 = _npow2(ws)
-        ft = np.fft.rfft(a, n=n2)
+        ft = np.fft.rfft(a, n=ws)
         f = np.fft.rfftfreq(ws, 1.0 / sr)
         # Don't return zero frequency
         return ft[:, 1:], f[1:], starttimes
@@ -2140,6 +2153,16 @@ def _align_traces(stream):
 def _npow2(x):
     """ Returns power of 2 >= x"""
     return 1 if x == 0 else 2 ** int(x - 1).bit_length()
+
+
+def _nearest_even(x):
+    """
+    Returns even number closest to x (at least 2)
+
+    Windows must have an even number of samples for their spectra to include
+    the Nyquist frequency
+    """
+    return max(2, 2 * round(x / 2))
 
 
 def _squarish_grid(n_elems):
