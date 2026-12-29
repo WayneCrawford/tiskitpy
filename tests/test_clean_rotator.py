@@ -116,6 +116,52 @@ class TestGaps(unittest.TestCase):
             self.assertEqual(rotated,
                              rotator.apply(stream, horiz_too=horiz_too))
 
+    def test_relative_gain(self):
+        """Different H/Z gains give the same angle and physical correction."""
+        stream = self._stream()
+        options = dict(remove_eqs=False, verbose=False)
+        reference = CleanRotator(stream, **options)
+        for ratio in (0.5, 4.):
+            with self.subTest(ratio=ratio):
+                scaled = stream.copy()
+                scaled.select(component='Z')[0].data /= ratio
+                before = scaled.copy()
+                rotator = CleanRotator(scaled, H_over_Z=ratio, **options)
+                self.assertAlmostEqual(rotator.angle, reference.angle)
+                self.assertAlmostEqual(rotator.azimuth, reference.azimuth)
+                expected = reference.apply(stream, set_dtype=False)
+                actual = rotator.apply(scaled, set_dtype=False)
+                np.testing.assert_allclose(
+                    actual.select(component='Z')[0].data * ratio,
+                    expected.select(component='Z')[0].data)
+                self.assertEqual(scaled, before)
+
+    def test_gain_in_preview(self):
+        """Both plotted traces must be in the input vertical units."""
+        from unittest.mock import patch
+
+        options = dict(remove_eqs=False, verbose=False, plot=True)
+        with patch.object(Stream, 'plot', autospec=True) as plot:
+            CleanRotator(self._stream(), **options)
+            reference = plot.call_args[0][0]
+            scaled = self._stream()
+            scaled.select(component='Z')[0].data /= 4.
+            CleanRotator(scaled, H_over_Z=4., **options)
+            preview = plot.call_args[0][0]
+        self.assertEqual(len(preview), 2)
+        for tr, expected in zip(preview, reference):
+            np.testing.assert_allclose(tr.data * 4., expected.data)
+
+    def test_rotate_clean_gain(self):
+        """The convenience function forwards the relative sensor gain."""
+        stream = self._stream()
+        stream.select(component='Z')[0].data /= 4.
+        options = dict(remove_eqs=False, verbose=False, H_over_Z=4.)
+        rotator = CleanRotator(stream, **options)
+        result, angle, azimuth = rotate_clean(stream, **options)
+        self.assertEqual((angle, azimuth), (rotator.angle, rotator.azimuth))
+        self.assertEqual(result, rotator.apply(stream))
+
     def test_avoid_spans_without_eqs(self):
         spans = TimeSpans([[START+1000, START+2000]])
         rotator = CleanRotator(self._stream(), remove_eqs=False,
