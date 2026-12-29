@@ -64,8 +64,10 @@ class CleanRotator:
             filt_band (tuple): lower, upper frequency limits of band to filter data
                     before calculating rotation
             save_eq_file (bool): Passed onto :py:meth:`TimeSpans.from_eqs`
-            H_over_Z (float): H gain over Z gain. Affects the calculated angle, 
-                not the result of ``apply()``.
+            H_over_Z (float): horizontal gain divided by vertical gain.
+                Both horizontals must have the same gain. Rotation is
+                performed at the horizontal gain and the corrected vertical
+                is returned and plotted at its original gain.
             N_E_comps (tuple): the horizontal subsource codes whose relative
                 geometry correponds to ("N", "E")
         """
@@ -133,14 +135,14 @@ class CleanRotator:
         viewstream.filter(
             "highpass", freq=filt_band[0], corners=4, zerophase=True
         )
-        viewData = SeisRotate(viewstream)
+        viewData = SeisRotate(viewstream, H_over_Z=self.H_over_Z)
         viewData.zrotate(self.angle, self.azimuth)
         view_rot = viewData.stream()
         # PLOT RESULTS (Z channels)
         trace_view_Z = viewstream.select(component="Z")[0]
         trace_view_rot_Z = view_rot.select(component="Z")[0]
-        rotZchan = trace_view_rot_Z.stats.channel
-        rotZchan = rotZchan[0] + "R" + rotZchan[2]
+        # Match apply(): compare both verticals in the input Z units.
+        trace_view_rot_Z.data = np.divide(trace_view_rot_Z.data, self.H_over_Z)
         compare_stream = Stream([trace_view_Z, trace_view_rot_Z])
         compare_stream.plot(equal_scale=True, method="full")
 
@@ -237,7 +239,7 @@ class CleanRotator:
 
 def rotate_clean(stream, avoid_spans=None, horiz_too=False, plot=False,
                  quickTest=False, remove_eqs=True, uselogvar=False,
-                 verbose=True, filt_band=(0.001, 0.01)):
+                 verbose=True, filt_band=(0.001, 0.01), H_over_Z=1.):
     """
     Rotates vertical channel to minimize noise
 
@@ -250,6 +252,6 @@ def rotate_clean(stream, avoid_spans=None, horiz_too=False, plot=False,
             (float): azimuth by which Z (or Z-X-Y) was rotated
     """
     obj = CleanRotator(stream, avoid_spans, plot, quickTest, remove_eqs,
-                       uselogvar, verbose, filt_band)
+                       uselogvar, verbose, filt_band, H_over_Z=H_over_Z)
     return obj.apply(stream, horiz_too=horiz_too), obj.angle, obj.azimuth
 
