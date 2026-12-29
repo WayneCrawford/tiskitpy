@@ -429,6 +429,58 @@ class TestMethods(unittest.TestCase):
         self.assertEqual(len(newsts), 9)
 
 
+class TestLogFrequencyRejection(unittest.TestCase):
+    """Optional equal weight per log-frequency interval (#38)."""
+
+    def test_log_mean(self):
+        # A power law is a straight line in log power vs log frequency.
+        # Its mean is the midpoint of the two endpoint values.
+        freq = np.arange(1., 65.)
+        ft = np.array([freq, 2j * freq**-2])
+        expected = [np.log10(64), np.log10(4) - 2*np.log10(64)]
+        np.testing.assert_allclose(
+            SpectralDensity._log_frequency_mean(ft), expected, atol=1e-12)
+        np.testing.assert_allclose(
+            SpectralDensity._log_frequency_mean(ft[:, :1]),
+            [0, np.log10(4)], atol=1e-12)
+
+    def test_low_frequency_outlier(self):
+        # One anomalous low bin out of 512 has little linear-bin weight.
+        # A flat second channel must not hide the first channel's outlier.
+        ft = 10**np.linspace(-0.1, 0.1, 21)[:, None] * np.ones((21, 512))
+        ft[10, 0] *= 1e5
+        sts = list(range(len(ft)))
+        spectra = {'Z': ft, 'P': np.zeros_like(ft)}
+        reject = SpectralDensity._remove_outliers
+        self.assertEqual(reject({'Z': ft}, sts)[1], sts)
+        kept, times = reject(spectra, sts, log_f=True)
+        self.assertEqual(times, sts[:10] + sts[11:])
+        for key in spectra:
+            np.testing.assert_array_equal(kept[key],
+                                          np.delete(spectra[key], 10, axis=0))
+
+    def test_from_stream(self):
+        # A low-frequency burst on an otherwise repeated background.
+        n = 1024
+        wave = np.random.default_rng(1234).normal(size=n)
+        data = 10**np.linspace(-0.12, 0.12, 21)[:, None] * wave
+        data[10] += 100 * np.cos(2*np.pi*np.arange(n)/n)
+        tr = Trace(data.ravel(), dict(channel='BHZ', sampling_rate=1.))
+        stream = Stream([tr])
+        options = dict(window_s=n, overlap=0, windowtype='hanning')
+        calc = SpectralDensity.from_stream
+        default = calc(stream, **options)
+        self.assertEqual(default.n_windows, 21)
+        weighted = calc(stream, log_f=True, **options)
+        self.assertEqual(weighted.starttimes,
+                         default.starttimes[:10] + default.starttimes[11:])
+        disabled = calc(stream, z_threshold=None, log_f=True, **options)
+        self.assertEqual(disabled.starttimes, default.starttimes)
+        explicit = calc(stream, window_s=n, starttimes=default.starttimes,
+                        log_f=True, windowtype='hanning')
+        self.assertEqual(explicit.starttimes, default.starttimes)
+
+
 class TestGaps(unittest.TestCase):
     """
     Test that data gaps are never used, whichever channel they are on

@@ -334,7 +334,8 @@ class SpectralDensity:
                     inv=None, data_cleaner=None, starttimes=None,
                     time_spans=None, avoid_spans=None, remove_eqs=False,
                     z_threshold=3, quiet=False, ignore_gaps=None,
-                    avoid_constant=100, overlap=None, power_of_two=True):
+                    avoid_constant=100, overlap=None, power_of_two=True,
+                    log_f=False):
         """
         Calculate spectral density functions from the provided stream
 
@@ -384,6 +385,12 @@ class SpectralDensity:
 
             z_threshold (float or None): reject windows with z-score greater
                 than this value.  None: no rejection
+            log_f (bool): if True, average log power over log frequency
+                for the outlier test, giving equal weight to equal ratios
+                of frequency. Default False gives each positive FFT bin
+                equal weight. This does not resample or reweight the
+                output spectra. Ignored with explicit starttimes or when
+                z_threshold is None.
             quiet (bool): only output errors and beyond to console
             ignore_gaps (bool): DEPRECATED, has no effect: gaps are always
                 avoided
@@ -506,7 +513,7 @@ class SpectralDensity:
         # Remove outliers
         if starttimes is None and z_threshold is not None:
             # n_winds_orig = len(sts)
-            ft, sts = cls._remove_outliers(ft, sts, z_threshold)
+            ft, sts = cls._remove_outliers(ft, sts, z_threshold, log_f=log_f)
             n_winds_new = len(sts)
             if not n_winds_new == n_winds:
                 rejected = n_winds - n_winds_new
@@ -554,7 +561,22 @@ class SpectralDensity:
         return obj
 
     @staticmethod
-    def _remove_outliers(ft, sts, z_threshold=3, recursive=True):
+    def _log_frequency_mean(ft):
+        """Mean log power over log frequency for positive, linear FFT bins."""
+        # The k-th bin is k * df. The common log(df) cancels when taking
+        # differences, so this also works for non-power-of-two windows.
+        amplitude = np.asarray(np.abs(ft), dtype=float)
+        log_power = 2 * np.log10(np.maximum(amplitude, np.finfo(float).tiny))
+        n = log_power.shape[1]
+        if n == 1:
+            return log_power[:, 0]
+        # Trapezoidal integral of log power, normalized by log bandwidth.
+        widths = np.diff(np.log(np.arange(1, n + 1)))
+        return np.average((log_power[:, :-1] + log_power[:, 1:]) / 2,
+                          weights=widths, axis=1)
+
+    @staticmethod
+    def _remove_outliers(ft, sts, z_threshold=3, recursive=True, log_f=False):
         """Remove  windows with z-score above z_threshold
         
         z-score is calculated on the average spectral (dB) value of each
@@ -568,14 +590,25 @@ class SpectralDensity:
                 transform
             z_threshold (float): threshold.
             recursive (bool): repeat the test until there are no outliers
+            log_f (bool): weight the mean log power by log frequency
+                interval. FFTs must omit the zero frequency.
         """
         ft = ft.copy()
         sts = sts.copy()
         n_reject = 1  # Just starting the motor...
         while n_reject > 0:
             # norm should have as many columns as windows, rows as keys
-            norm = np.array([np.mean(np.log10(np.abs(ft[id]*np.conj(ft[id]))),
-                                     axis=1) for id in ft.keys()])
+            if log_f:
+                norm = np.array([SpectralDensity._log_frequency_mean(x)
+                                 for x in ft.values()])
+                # A constant channel has no outliers. Its undefined
+                # z-scores must not mask outliers on the other channels.
+                norm = norm[np.ptp(norm, axis=1) > 0]
+                if not len(norm):
+                    break
+            else:
+                norm = np.array([np.mean(np.log10(np.abs(x * np.conj(x))),
+                                         axis=1) for x in ft.values()])
             # calculate a score for each channel (row) and window(column)
             z_scores = stats.zscore(norm, axis=1)
             # flatten down to one score for each window
