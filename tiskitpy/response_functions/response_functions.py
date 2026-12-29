@@ -183,7 +183,7 @@ class ResponseFunctions(object):
 
     @property
     def output_channel_ids(self):
-        return list(self._ds.coords["output"].values)
+        return self._ds.coords["output"].values.tolist()
 
     @property
     def input_units(self):
@@ -206,7 +206,7 @@ class ResponseFunctions(object):
     @property
     def noise_channels(self):
         """Names of the noise channel for each rf"""
-        return list(self._ds.coords["noise_channel"].values)
+        return self._ds.coords["noise_channel"].values.tolist()
 
     def coh_signif(self, prob=0.95):
         """

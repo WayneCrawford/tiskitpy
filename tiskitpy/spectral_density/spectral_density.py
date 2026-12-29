@@ -149,8 +149,8 @@ class SpectralDensity:
         List of Channel ids: seed_ids + any cleaning information
         ** Previously called _channel_names **
         """
-        outp = list(self._ds.coords["input"].values)
-        assert outp == list(self._ds.coords["output"].values)
+        outp = self._ds.coords["input"].values.tolist()
+        assert outp == self._ds.coords["output"].values.tolist()
         return outp
 
     @property
